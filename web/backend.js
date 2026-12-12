@@ -46,18 +46,16 @@ export async function createBackend(cfg) {
     onAuthChange(cb) {
       sb.auth.onAuthStateChange((_event, session) => cb(session));
     },
+    // Email-only sign-in: the server hands back a session, which stays on this device.
     async signIn(email) {
-      const { error } = await sb.auth.signInWithOtp({
-        email,
-        options: { shouldCreateUser: false, emailRedirectTo: appUrl },
-      });
-      if (error) {
-        throw new Error(/signup|not found|not allowed/i.test(error.message)
-          ? "There's no account for that email yet. You'll need an invite link."
-          : error.message);
-      }
+      const { session } = await call("signin", { email });
+      await q(sb.auth.setSession(session));
     },
-    join: (code, email) => call("join", { code, email, redirect_to: appUrl }),
+    async join(code, email) {
+      const r = await call("join", { code, email, redirect_to: appUrl });
+      if (r.session) await q(sb.auth.setSession(r.session));
+      return r;
+    },
     signOut: () => sb.auth.signOut(),
 
     async load() {

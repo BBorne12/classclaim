@@ -516,15 +516,12 @@ function AuthScreen({ backend, joinCode }) {
     e.preventDefault();
     setState({ step: "busy" });
     try {
+      // Both sign the device in directly; the app switches over once the session is stored.
       if (joinCode) {
         const r = await backend.join(joinCode, email.trim());
-        if (r.status === "exists") {
-          await backend.signIn(email.trim());
-          setState({ step: "sent", text: "You already have an account, so we sent you a sign-in link instead." });
-        } else setState({ step: "sent" });
+        if (r.status === "exists") await backend.signIn(email.trim());
       } else {
         await backend.signIn(email.trim());
-        setState({ step: "sent" });
       }
     } catch (err) {
       setState({ step: "form", error: err.message });
@@ -534,19 +531,16 @@ function AuthScreen({ backend, joinCode }) {
     <div class="auth">
       <div class="auth-card">
         <div class="brand brand-lg"><span class="logo">${logo}</span>${CFG.appName || "ClassClaim"}</div>
-        ${state.step === "sent"
-          ? html`<h1>Check your email</h1><p>${state.text || "We sent you a link. Open it on this device to sign in."}</p>`
-          : html`
-            <h1>${joinCode ? "You're invited" : "Sign in"}</h1>
-            <p>${joinCode
-              ? html`Use the same email you sign in with on the <a href=${CFG.scheduleUrl} target="_blank" rel="noopener">class schedule</a>. We'll email you a link to finish.`
-              : "We'll email you a one-time sign-in link. No password needed."}</p>
-            <form onSubmit=${submit} class="form">
-              <input type="email" required autocomplete="email" placeholder="you@example.com" value=${email} onInput=${(e) => setEmail(e.target.value)} />
-              ${state.error && html`<div class="form-error">${state.error}</div>`}
-              <button class="btn btn-primary btn-block" disabled=${state.step === "busy"}>
-                ${state.step === "busy" ? "One moment…" : joinCode ? "Join" : "Email me a sign-in link"}</button>
-            </form>`}
+        <h1>${joinCode ? "You're invited" : "Sign in"}</h1>
+        <p>${joinCode
+          ? html`Enter the email you use on the <a href=${CFG.scheduleUrl} target="_blank" rel="noopener">class schedule</a>.`
+          : "Enter the email you use on the class schedule. You'll stay signed in on this device."}</p>
+        <form onSubmit=${submit} class="form">
+          <input type="email" required autocomplete="email" placeholder="you@example.com" value=${email} onInput=${(e) => setEmail(e.target.value)} />
+          ${state.error && html`<div class="form-error">${state.error}</div>`}
+          <button class="btn btn-primary btn-block" disabled=${state.step === "busy"}>
+            ${state.step === "busy" ? "One moment…" : joinCode ? "Join" : "Sign in"}</button>
+        </form>
         <p class="fine auth-foot">Books classes on ${CFG.scheduleName || "the class schedule"} for you, the moment booking opens.</p>
       </div>
     </div>`;
