@@ -1,0 +1,17 @@
+// ClassClaim settings. Leave supabaseUrl empty to run in demo mode.
+window.CLASSCLAIM_CONFIG = {
+  appName: "ClassClaim",
+  supabaseUrl: "https://wfyjuogsigboldoeuwem.supabase.co",
+  supabaseAnonKey: "sb_publishable_6m3fqArZ1ZI1H0ni5etPKQ_OXXKHQMI", // publishable key (safe to publish)
+  scheduleName: "Monon Community Center · Group Fitness",
+  scheduleUrl: "https://www.supersaas.com/schedule/Monon_Community_Center/Group_Fitness_Schedule",
+  timeZone: "America/Indiana/Indianapolis",
+  // Color groups used by the schedule (the number SuperSaaS gives each class).
+  formats: {
+    1: { label: "Cardio", color: "#e5484d" },
+    2: { label: "Mind/Body", color: "#30a46c" },
+    4: { label: "Strength", color: "#8e4ec6" },
+    10: { label: "Aqua", color: "#0d9b8a" },
+    14: { label: "Seniors", color: "#e2a336" },
+  },
+};

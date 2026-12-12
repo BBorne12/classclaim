@@ -1,0 +1,716 @@
+import { h, render } from "https://esm.sh/preact@10.24.3";
+import { useState, useEffect, useMemo, useCallback } from "https://esm.sh/preact@10.24.3/hooks";
+import htm from "https://esm.sh/htm@3.1.1";
+import { createBackend } from "./backend.js";
+
+const html = htm.bind(h);
+const CFG = window.CLASSCLAIM_CONFIG || {};
+const TZ = CFG.timeZone || "America/Indiana/Indianapolis";
+const FORMATS = CFG.formats || {};
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const SHORT_DAYS = DAYS.map((d) => d.slice(0, 3));
+
+// ---------------------------------------------------------------------------
+// Time helpers (everything is shown in the center's time zone)
+
+const fmt = (opts) => new Intl.DateTimeFormat("en-US", { timeZone: TZ, ...opts });
+const fTime = fmt({ hour: "numeric", minute: "2-digit" });
+const fDay = fmt({ weekday: "short", month: "short", day: "numeric" });
+const fDayTime = fmt({ weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const fWeekdayTime = fmt({ weekday: "short", hour: "numeric", minute: "2-digit" });
+const fYmd = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
+
+const time = (iso) => fTime.format(new Date(iso));
+function timeRange(a, b) {
+  const s = time(a), e = time(b);
+  const sp = s.split(" "), ep = e.split(" ");
+  return sp[1] === ep[1] ? `${sp[0]} – ${e}` : `${s} – ${e}`;
+}
+const todayYmd = () => fYmd.format(new Date());
+function addDays(ymd, n) {
+  const d = new Date(ymd + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+const weekdayOf = (ymd) => new Date(ymd + "T12:00:00Z").getUTCDay();
+const weekStart = (ymd) => addDays(ymd, -weekdayOf(ymd));
+const ymdLabel = (ymd, opts) => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", ...opts });
+const hhmmLabel = (hhmm) => {
+  const [hh, mm] = hhmm.split(":").map(Number);
+  return `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, "0")} ${hh < 12 ? "AM" : "PM"}`;
+};
+
+function opensLabel(iso, now) {
+  const ms = new Date(iso) - now;
+  if (ms <= 0) return "Open now";
+  if (ms < 3600e3) return `Opens in ${Math.ceil(ms / 60e3)} min`;
+  if (ms < 24 * 3600e3) return `Opens in ${Math.floor(ms / 3600e3)}h ${Math.round((ms % 3600e3) / 60e3)}m`;
+  return `Opens ${fWeekdayTime.format(new Date(iso))}`;
+}
+function ago(iso) {
+  if (!iso) return "never";
+  const m = Math.round((Date.now() - new Date(iso)) / 60e3);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  if (m < 48 * 60) return `${Math.round(m / 60)} h ago`;
+  return `${Math.round(m / 1440)} days ago`;
+}
+
+const ruleKey = (name, weekday, t) => `${name.trim().toLowerCase()}|${weekday}|${t}`;
+const fmtInfo = (f) => FORMATS[f] || { label: "Other", color: "#8b8d98" };
+
+// What a class looks like to this member right now.
+function classState(c, req, now) {
+  if (c.removed_at) return "removed";
+  if (new Date(c.starts_at) <= now) return req && ["booked", "waitlisted"].includes(req.status) ? `past_${req.status}` : "past";
+  if (req && ["booked", "waitlisted", "in_progress", "scheduled"].includes(req.status)) return req.status;
+  if (new Date(c.opens_at) > now) return "not_open";
+  return c.booked >= c.capacity ? "full" : "open";
+}
+
+const STATUS = {
+  booked: { label: "Booked", tone: "good", icon: "check" },
+  past_booked: { label: "Attended", tone: "muted", icon: "check" },
+  waitlisted: { label: "Waitlisted", tone: "warn", icon: "hourglass" },
+  past_waitlisted: { label: "Was waitlisted", tone: "muted", icon: "hourglass" },
+  scheduled: { label: "Auto-book", tone: "info", icon: "bolt" },
+  in_progress: { label: "Booking…", tone: "info", icon: "bolt" },
+  failed: { label: "Failed", tone: "bad", icon: "x" },
+  cancelled: { label: "Cancelled", tone: "muted", icon: "x" },
+  skipped: { label: "Skipped", tone: "muted", icon: "skip" },
+  class_removed: { label: "Class removed", tone: "bad", icon: "x" },
+  removed: { label: "Removed", tone: "bad", icon: "x" },
+};
+
+// ---------------------------------------------------------------------------
+// Small UI pieces
+
+const ICONS = {
+  check: "M5 12.5l4.5 4.5L19 7.5",
+  x: "M6 6l12 12M18 6L6 18",
+  bolt: "M13 2L4.5 13.5H11L10 22l8.5-11.5H12L13 2z",
+  hourglass: "M7 3h10M7 21h10M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9s8 4 8 9",
+  skip: "M6 6l8 6-8 6V6zM17 6v12",
+  chevL: "M15 18l-6-6 6-6",
+  chevR: "M9 6l6 6-6 6",
+  repeat: "M17 2l4 4-4 4M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 01-3 3H3",
+  clock: "M12 7v5l3 2M12 21a9 9 0 100-18 9 9 0 000 18z",
+  user: "M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0",
+  search: "M11 18a7 7 0 100-14 7 7 0 000 14zM20 20l-4-4",
+  pin: "M12 21s-6-5.5-6-11a6 6 0 0112 0c0 5.5-6 11-6 11zM12 12a2 2 0 100-4 2 2 0 000 4z",
+  refresh: "M20 11a8 8 0 10-2.3 5.7M20 4v7h-7",
+  copy: "M9 9h10v10H9zM5 15V5h10",
+  trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
+  bell: "M6 16V11a6 6 0 0112 0v5l2 2H4l2-2zM10 20a2 2 0 004 0",
+  alert: "M12 9v4M12 17h.01M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z",
+  close: "M6 6l12 12M18 6L6 18",
+};
+const Icon = ({ name, size = 16 }) => html`
+  <svg class="icon" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+       stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d=${ICONS[name]} />
+  </svg>`;
+
+const Pill = ({ status, children }) => {
+  const s = STATUS[status];
+  if (!s) return null;
+  return html`<span class="pill pill-${s.tone}"><${Icon} name=${s.icon} size=${12} />${children || s.label}</span>`;
+};
+
+function Capacity({ c }) {
+  const full = c.booked >= c.capacity;
+  const pct = Math.min(100, Math.round((c.booked / Math.max(1, c.capacity)) * 100));
+  return html`
+    <div class="cap">
+      <div class="cap-bar"><span style=${{ width: pct + "%" }} class=${full ? "full" : ""}></span></div>
+      <span class="cap-text">${full ? (c.waitlist ? `Full · ${c.waitlist} waiting` : "Full") : `${c.capacity - c.booked} spots left`}</span>
+    </div>`;
+}
+
+function Toasts({ toasts }) {
+  return html`<div class="toasts" role="status" aria-live="polite">
+    ${toasts.map((t) => html`<div key=${t.id} class="toast toast-${t.tone}">${t.text}</div>`)}
+  </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Schedule
+
+function ClassCard({ c, req, rule, now, onOpen }) {
+  const state = classState(c, req, now);
+  const f = fmtInfo(c.format);
+  const past = state.startsWith("past");
+  return html`
+    <button class="card ${past ? "is-past" : ""} ${state === "removed" ? "is-removed" : ""} ${["booked", "waitlisted", "scheduled", "in_progress"].includes(state) ? "is-mine" : ""}"
+            style=${{ "--fc": f.color }} onClick=${() => onOpen(c.slot_id)}>
+      <div class="card-top">
+        <span class="card-time">${timeRange(c.starts_at, c.ends_at)}</span>
+        ${rule && html`<span class="card-repeat" title="Auto-booked every week"><${Icon} name="repeat" size=${12} /></span>`}
+      </div>
+      <div class="card-name">${c.name}</div>
+      <div class="card-meta">${[c.instructor, c.room].filter(Boolean).join(" · ")}</div>
+      ${!past && state !== "removed" && html`<${Capacity} c=${c} />`}
+      <div class="card-foot">
+        ${STATUS[state] ? html`<${Pill} status=${state} />` : state === "not_open" ? html`<span class="hint"><${Icon} name="clock" size=${12} />${opensLabel(c.opens_at, now)}</span>` : null}
+      </div>
+    </button>`;
+}
+
+function ScheduleView({ data, now, onOpen, filters, setFilters }) {
+  const today = todayYmd();
+  const [week, setWeek] = useState(weekStart(today));
+  const [day, setDay] = useState(today);
+  const days = Array.from({ length: 7 }, (_, i) => addDays(week, i));
+  const lastDate = data.classes.length ? data.classes[data.classes.length - 1].local_date : today;
+  const firstDate = data.classes.length ? data.classes[0].local_date : today;
+
+  const shown = useMemo(() => {
+    const term = filters.q.trim().toLowerCase();
+    return data.classes.filter((c) => {
+      if (c.local_date < week || c.local_date > addDays(week, 6)) return false;
+      if (filters.formats.size && !filters.formats.has(String(c.format))) return false;
+      if (term && !`${c.name} ${c.instructor || ""} ${c.room || ""}`.toLowerCase().includes(term)) return false;
+      if (filters.mine) {
+        const r = data.reqBySlot.get(c.slot_id);
+        if (!r || !["booked", "waitlisted", "scheduled", "in_progress"].includes(r.status)) return false;
+      }
+      return true;
+    });
+  }, [data, week, filters]);
+
+  const byDay = useMemo(() => {
+    const m = new Map(days.map((d) => [d, []]));
+    for (const c of shown) m.get(c.local_date)?.push(c);
+    return m;
+  }, [shown, week]);
+
+  const go = (n) => {
+    const w = addDays(week, 7 * n);
+    setWeek(w);
+    setDay(w <= today && today <= addDays(w, 6) ? today : w);
+  };
+  const toggleFormat = (k) => {
+    const s = new Set(filters.formats);
+    s.has(k) ? s.delete(k) : s.add(k);
+    setFilters({ ...filters, formats: s });
+  };
+  const rangeLabel = `${ymdLabel(days[0], { month: "short", day: "numeric" })} – ${ymdLabel(days[6], { month: "short", day: "numeric" })}`;
+
+  return html`
+    <section class="schedule">
+      <div class="toolbar">
+        <div class="weeknav">
+          <button class="icon-btn" onClick=${() => go(-1)} disabled=${week <= weekStart(firstDate)} aria-label="Previous week"><${Icon} name="chevL" /></button>
+          <div class="weeklabel">${rangeLabel}</div>
+          <button class="icon-btn" onClick=${() => go(1)} disabled=${addDays(week, 7) > lastDate} aria-label="Next week"><${Icon} name="chevR" /></button>
+          <button class="btn btn-ghost btn-sm" onClick=${() => { setWeek(weekStart(today)); setDay(today); }}>Today</button>
+        </div>
+        <div class="filters">
+          <label class="search"><${Icon} name="search" /><input placeholder="Search classes, instructors…" value=${filters.q}
+            onInput=${(e) => setFilters({ ...filters, q: e.target.value })} /></label>
+          ${Object.entries(FORMATS).map(([k, f]) => html`
+            <button class="chip ${filters.formats.has(k) ? "on" : ""}" style=${{ "--fc": f.color }} onClick=${() => toggleFormat(k)}>
+              <span class="dot"></span>${f.label}</button>`)}
+          <button class="chip chip-mine ${filters.mine ? "on" : ""}" onClick=${() => setFilters({ ...filters, mine: !filters.mine })}>
+            <${Icon} name="user" size=${13} />My classes</button>
+        </div>
+      </div>
+
+      <div class="daytabs">
+        ${days.map((d) => html`
+          <button class="daytab ${d === day ? "on" : ""} ${d === today ? "today" : ""}" onClick=${() => setDay(d)}>
+            <span>${SHORT_DAYS[weekdayOf(d)]}</span><b>${Number(d.slice(8))}</b>
+            ${byDay.get(d).some((c) => ["booked", "waitlisted", "scheduled"].includes(classState(c, data.reqBySlot.get(c.slot_id), now))) && html`<i></i>`}
+          </button>`)}
+      </div>
+
+      <div class="week">
+        ${days.map((d) => html`
+          <div class="day ${d === day ? "on" : ""} ${d < today ? "is-past" : ""}" key=${d}>
+            <div class="day-head ${d === today ? "today" : ""}">
+              <span>${SHORT_DAYS[weekdayOf(d)]}</span><b>${Number(d.slice(8))}</b>
+            </div>
+            <div class="day-list">
+              ${byDay.get(d).length === 0 && html`<div class="empty-day">No classes</div>`}
+              ${byDay.get(d).map((c) => html`<${ClassCard} key=${c.slot_id} c=${c} now=${now}
+                  req=${data.reqBySlot.get(c.slot_id)} rule=${data.ruleByKey.get(ruleKey(c.name, c.weekday, c.local_time))} onOpen=${onOpen} />`)}
+            </div>
+          </div>`)}
+      </div>
+    </section>`;
+}
+
+// ---------------------------------------------------------------------------
+// Class details panel
+
+function ClassPanel({ c, data, now, busy, actions, onClose }) {
+  const [waitlist, setWaitlist] = useState(true);
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
+  if (!c) return null;
+  const req = data.reqBySlot.get(c.slot_id);
+  const rule = data.ruleByKey.get(ruleKey(c.name, c.weekday, c.local_time));
+  const state = classState(c, req, now);
+  const f = fmtInfo(c.format);
+  const opens = fDayTime.format(new Date(c.opens_at));
+
+  let action = null;
+  if (state === "booked" || state === "waitlisted") {
+    action = html`
+      <div class="status-box good">
+        <b>${state === "booked" ? "You're booked." : "You're on the waitlist."}</b>
+        <span>${req?.message || ""}</span>
+      </div>
+      <button class="btn btn-danger" disabled=${busy} onClick=${() => confirm(`Cancel your spot in ${c.name}?`) && actions.cancel(c)}>
+        ${state === "booked" ? "Cancel my spot" : "Leave the waitlist"}</button>`;
+  } else if (state === "scheduled") {
+    action = html`
+      <div class="status-box info"><b>Auto-book is on.</b><span>We'll book this the moment it opens: ${opens}.</span></div>
+      <button class="btn btn-ghost" disabled=${busy} onClick=${() => actions.cancel(c)}>Don't auto-book this one</button>`;
+  } else if (state === "in_progress") {
+    action = html`<div class="status-box info"><b>Booking now…</b><span>This usually takes a few seconds.</span></div>`;
+  } else if (state === "not_open" || state === "open" || state === "full") {
+    const isOpen = state !== "not_open";
+    action = html`
+      ${req && ["failed", "cancelled", "skipped", "class_removed"].includes(req.status) && html`
+        <div class="status-box ${req.status === "failed" ? "bad" : "muted"}"><b>${STATUS[req.status].label}</b><span>${req.message || ""}</span></div>`}
+      <button class="btn btn-primary" disabled=${busy} onClick=${() => actions.request(c, waitlist)}>
+        <${Icon} name=${isOpen ? "check" : "bolt"} />
+        ${state === "full" ? "Join the waitlist" : isOpen ? "Book now" : "Auto-book when it opens"}</button>
+      ${!isOpen && html`<p class="fine">Booking opens ${opens}. We'll grab your spot right then.</p>`}
+      ${state !== "full" && html`<label class="check"><input type="checkbox" checked=${waitlist} onChange=${(e) => setWaitlist(e.target.checked)} />
+        If it's full, put me on the waitlist</label>`}`;
+  } else if (state === "removed") {
+    action = html`<div class="status-box bad"><b>This class was removed from the schedule.</b></div>`;
+  }
+
+  return html`
+    <div class="scrim" onClick=${onClose}></div>
+    <aside class="panel" role="dialog" aria-label=${c.name} style=${{ "--fc": f.color }}>
+      <button class="icon-btn panel-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
+      <div class="panel-format"><span class="dot"></span>${f.label}</div>
+      <h2>${c.name}</h2>
+      <div class="panel-facts">
+        <div><${Icon} name="clock" />${fDay.format(new Date(c.starts_at))} · ${timeRange(c.starts_at, c.ends_at)}</div>
+        ${c.instructor && html`<div><${Icon} name="user" />${c.instructor}</div>`}
+        ${c.room && html`<div><${Icon} name="pin" />${c.room}</div>`}
+      </div>
+      ${!state.startsWith("past") && state !== "removed" && html`<div class="panel-cap"><${Capacity} c=${c} /><span class="fine">${c.booked} of ${c.capacity} booked</span></div>`}
+      <div class="panel-actions">${action}</div>
+
+      ${state !== "removed" && html`
+        <div class="weekly">
+          <div>
+            <b><${Icon} name="repeat" /> Every ${DAYS[c.weekday]} at ${hhmmLabel(c.local_time)}</b>
+            <span class="fine">${rule?.active ? "Auto-booking every week." : rule ? "Weekly auto-book is paused." : `Book ${c.name} automatically each week as soon as it opens.`}</span>
+          </div>
+          ${rule
+            ? html`<button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => actions.deleteRule(rule)}>Turn off</button>`
+            : html`<button class="btn btn-soft btn-sm" disabled=${busy} onClick=${() => actions.addRule(c)}>Every week</button>`}
+        </div>`}
+
+      ${c.description && html`<p class="desc">${c.description}</p>`}
+    </aside>`;
+}
+
+// ---------------------------------------------------------------------------
+// My plan
+
+function PlanView({ data, now, onOpen, actions, busy }) {
+  const upcoming = data.requests
+    .filter((r) => r.cls && new Date(r.cls.starts_at) > now && ["scheduled", "in_progress", "booked", "waitlisted"].includes(r.status))
+    .sort((a, b) => a.cls.starts_at.localeCompare(b.cls.starts_at));
+  const history = data.requests
+    .filter((r) => r.cls && !upcoming.includes(r))
+    .sort((a, b) => (b.completed_at || b.created_at || "").localeCompare(a.completed_at || a.created_at || ""))
+    .slice(0, 40);
+
+  const nextFor = (rule) => data.classes.find((c) => !c.removed_at && new Date(c.starts_at) > now &&
+    ruleKey(c.name, c.weekday, c.local_time) === ruleKey(rule.class_name, rule.weekday, rule.local_time));
+
+  return html`
+    <section class="plan">
+      <div class="plan-col">
+        <h2>Weekly auto-book</h2>
+        <p class="lede">These classes are booked for you every week the moment booking opens.</p>
+        ${data.rules.length === 0 && html`<div class="empty">No weekly classes yet. Open any class on the schedule and choose <b>Every week</b>.</div>`}
+        ${data.rules.map((r) => {
+          const next = nextFor(r);
+          const f = fmtInfo(next?.format);
+          return html`
+            <div class="rule ${r.active ? "" : "is-paused"}" key=${r.id} style=${{ "--fc": f.color }}>
+              <div class="rule-main">
+                <b>${r.class_name}</b>
+                <span>${DAYS[r.weekday]}s · ${hhmmLabel(r.local_time)}</span>
+                ${next
+                  ? html`<span class="fine">Next: ${fDay.format(new Date(next.starts_at))} · ${STATUS[classState(next, data.reqBySlot.get(next.slot_id), now)]?.label || opensLabel(next.opens_at, now)}</span>`
+                  : html`<span class="warn-text"><${Icon} name="alert" size=${13} />Not on the upcoming schedule. It may have moved or been dropped.</span>`}
+              </div>
+              <div class="rule-actions">
+                <label class="switch" title=${r.active ? "Pause" : "Resume"}>
+                  <input type="checkbox" checked=${r.active} disabled=${busy} onChange=${(e) => actions.updateRule(r, { active: e.target.checked })} /><span></span>
+                </label>
+                <button class="icon-btn" disabled=${busy} onClick=${() => confirm(`Stop auto-booking ${r.class_name} every week?`) && actions.deleteRule(r)} aria-label="Remove"><${Icon} name="trash" /></button>
+              </div>
+            </div>`;
+        })}
+      </div>
+
+      <div class="plan-col">
+        <h2>Coming up</h2>
+        ${upcoming.length === 0 && html`<div class="empty">Nothing booked or scheduled yet.</div>`}
+        <ul class="list">
+          ${upcoming.map((r) => html`
+            <li key=${r.id} onClick=${() => onOpen(r.slot_id)} style=${{ "--fc": fmtInfo(r.cls.format).color }}>
+              <div class="list-when"><b>${fDay.format(new Date(r.cls.starts_at))}</b><span>${time(r.cls.starts_at)}</span></div>
+              <div class="list-main"><b>${r.cls.name}</b><span>${[r.cls.instructor, r.cls.room].filter(Boolean).join(" · ")}</span></div>
+              <div class="list-status">
+                <${Pill} status=${r.status} />
+                ${r.status === "scheduled" && html`<span class="fine">${opensLabel(r.cls.opens_at, now)}</span>`}
+              </div>
+            </li>`)}
+        </ul>
+
+        <h2 class="mt">Recent activity</h2>
+        ${history.length === 0 && html`<div class="empty">No activity yet.</div>`}
+        <ul class="list list-compact">
+          ${history.map((r) => html`
+            <li key=${r.id} onClick=${() => onOpen(r.slot_id)} style=${{ "--fc": fmtInfo(r.cls.format).color }}>
+              <div class="list-when"><b>${fDay.format(new Date(r.cls.starts_at))}</b><span>${time(r.cls.starts_at)}</span></div>
+              <div class="list-main"><b>${r.cls.name}</b>${r.message && html`<span>${r.message}</span>`}</div>
+              <div class="list-status"><${Pill} status=${new Date(r.cls.starts_at) <= now && ["booked", "waitlisted"].includes(r.status) ? "past_" + r.status : r.status} /></div>
+            </li>`)}
+        </ul>
+      </div>
+    </section>`;
+}
+
+// ---------------------------------------------------------------------------
+// Schedule changes
+
+const CHANGE_TEXT = {
+  removed: (c) => "Removed from the schedule",
+  restored: () => "Back on the schedule",
+  time: (c) => html`Time changed: <s>${c.old_value}</s> → <b>${c.new_value}</b>`,
+  instructor: (c) => html`Instructor: <s>${c.old_value || "none"}</s> → <b>${c.new_value || "none"}</b>`,
+  name: (c) => html`Renamed: <s>${c.old_value}</s> → <b>${c.new_value}</b>`,
+  room: (c) => html`Room: <s>${c.old_value || "none"}</s> → <b>${c.new_value || "none"}</b>`,
+};
+
+function ChangesView({ data, onOpen }) {
+  const [onlyMine, setOnlyMine] = useState(false);
+  const affects = (ch) => {
+    if (data.reqBySlot.has(ch.slot_id)) return true;
+    const c = data.classBySlot.get(ch.slot_id);
+    return !!c && data.ruleByKey.has(ruleKey(c.name, c.weekday, c.local_time));
+  };
+  const list = data.changes.filter((ch) => !onlyMine || affects(ch));
+  return html`
+    <section class="changes">
+      <div class="section-head">
+        <div>
+          <h2>Schedule changes</h2>
+          <p class="lede">Checked every hour. ${data.status?.last_sync_at ? `Last check ${ago(data.status.last_sync_at)}.` : ""}</p>
+        </div>
+        <button class="chip ${onlyMine ? "on" : ""}" onClick=${() => setOnlyMine(!onlyMine)}><${Icon} name="user" size=${13} />Only my classes</button>
+      </div>
+      ${list.length === 0 && html`<div class="empty">No changes in the last 30 days.</div>`}
+      <ul class="list changes-list">
+        ${list.map((ch) => html`
+          <li key=${ch.id} class="change-${ch.kind}" onClick=${() => data.classBySlot.has(ch.slot_id) && onOpen(ch.slot_id)}>
+            <div class="list-when"><b>${ch.starts_at ? fDay.format(new Date(ch.starts_at)) : ""}</b><span>${ch.starts_at ? time(ch.starts_at) : ""}</span></div>
+            <div class="list-main">
+              <b>${ch.class_name}${affects(ch) && html` <span class="pill pill-info">Yours</span>`}${ch.sample && html` <span class="pill pill-muted">Sample</span>`}</b>
+              <span>${CHANGE_TEXT[ch.kind]?.(ch)}</span>
+            </div>
+            <div class="list-status fine">${ago(ch.detected_at)}</div>
+          </li>`)}
+      </ul>
+    </section>`;
+}
+
+// ---------------------------------------------------------------------------
+// Admin
+
+function AdminView({ backend, toast }) {
+  const [invites, setInvites] = useState([]);
+  const [members, setMembers] = useState([]);
+  const [form, setForm] = useState({ note: "", max_uses: 1, days: 14 });
+  const [made, setMade] = useState(null);
+  const base = location.origin + location.pathname;
+  const link = (code) => `${base}#/join/${code}`;
+  const reload = () => Promise.all([backend.listInvites(), backend.listMembers()]).then(([i, m]) => { setInvites(i); setMembers(m); });
+  useEffect(() => { reload().catch((e) => toast(e.message, "bad")); }, []);
+
+  const create = async (e) => {
+    e.preventDefault();
+    try {
+      const inv = await backend.createInvite({ note: form.note, max_uses: Number(form.max_uses), days: Number(form.days) });
+      setMade(inv);
+      setForm({ ...form, note: "" });
+      reload();
+    } catch (err) { toast(err.message, "bad"); }
+  };
+  const copy = (text) => navigator.clipboard.writeText(text).then(() => toast("Link copied", "good"));
+
+  return html`
+    <section class="admin">
+      <div class="plan-col">
+        <h2>Invite someone</h2>
+        <p class="lede">Anyone with an invite link can join using the email they use on the class schedule site.</p>
+        <form class="form" onSubmit=${create}>
+          <label>Who's it for? <input value=${form.note} placeholder="e.g. Sarah" onInput=${(e) => setForm({ ...form, note: e.target.value })} /></label>
+          <div class="row">
+            <label>Uses <input type="number" min="1" max="100" value=${form.max_uses} onInput=${(e) => setForm({ ...form, max_uses: e.target.value })} /></label>
+            <label>Expires after (days) <input type="number" min="0" value=${form.days} onInput=${(e) => setForm({ ...form, days: e.target.value })} /></label>
+          </div>
+          <button class="btn btn-primary">Create invite link</button>
+        </form>
+        ${made && html`
+          <div class="invite-made">
+            <code>${link(made.code)}</code>
+            <button class="btn btn-soft btn-sm" onClick=${() => copy(link(made.code))}><${Icon} name="copy" />Copy</button>
+          </div>`}
+
+        <h2 class="mt">Invite links</h2>
+        ${invites.length === 0 && html`<div class="empty">No invites yet.</div>`}
+        <ul class="list list-compact">
+          ${invites.map((i) => {
+            const dead = i.uses >= i.max_uses || (i.expires_at && new Date(i.expires_at) < new Date());
+            return html`
+              <li key=${i.code} class=${dead ? "is-dead" : ""}>
+                <div class="list-main"><b>${i.note || "Invite"}</b>
+                  <span>${i.uses}/${i.max_uses} used · ${i.expires_at ? `expires ${fDay.format(new Date(i.expires_at))}` : "never expires"}</span></div>
+                <div class="list-status">
+                  ${!dead && html`<button class="icon-btn" onClick=${(e) => { e.stopPropagation(); copy(link(i.code)); }} aria-label="Copy link"><${Icon} name="copy" /></button>`}
+                  <button class="icon-btn" onClick=${() => backend.deleteInvite(i.code).then(reload)} aria-label="Delete invite"><${Icon} name="trash" /></button>
+                </div>
+              </li>`;
+          })}
+        </ul>
+      </div>
+      <div class="plan-col">
+        <h2>Members</h2>
+        <ul class="list list-compact">
+          ${members.map((m) => html`
+            <li key=${m.id}>
+              <div class="avatar">${(m.full_name || m.email)[0].toUpperCase()}</div>
+              <div class="list-main"><b>${m.full_name || "Not linked yet"}${m.is_admin && html` <span class="pill pill-info">Admin</span>`}</b><span>${m.email}</span></div>
+              <div class="list-status fine">${m.linked_at ? `linked ${ago(m.linked_at)}` : ""}</div>
+            </li>`)}
+        </ul>
+      </div>
+    </section>`;
+}
+
+// ---------------------------------------------------------------------------
+// Sign in / join
+
+function AuthScreen({ backend, joinCode }) {
+  const [email, setEmail] = useState("");
+  const [state, setState] = useState({ step: "form" });
+  const submit = async (e) => {
+    e.preventDefault();
+    setState({ step: "busy" });
+    try {
+      if (joinCode) {
+        const r = await backend.join(joinCode, email.trim());
+        if (r.status === "exists") {
+          await backend.signIn(email.trim());
+          setState({ step: "sent", text: "You already have an account, so we sent you a sign-in link instead." });
+        } else setState({ step: "sent" });
+      } else {
+        await backend.signIn(email.trim());
+        setState({ step: "sent" });
+      }
+    } catch (err) {
+      setState({ step: "form", error: err.message });
+    }
+  };
+  return html`
+    <div class="auth">
+      <div class="auth-card">
+        <div class="brand brand-lg"><span class="logo">${logo}</span>${CFG.appName || "ClassClaim"}</div>
+        ${state.step === "sent"
+          ? html`<h1>Check your email</h1><p>${state.text || "We sent you a link. Open it on this device to sign in."}</p>`
+          : html`
+            <h1>${joinCode ? "You're invited" : "Sign in"}</h1>
+            <p>${joinCode
+              ? html`Use the same email you sign in with on the <a href=${CFG.scheduleUrl} target="_blank" rel="noopener">class schedule</a>. We'll email you a link to finish.`
+              : "We'll email you a one-time sign-in link. No password needed."}</p>
+            <form onSubmit=${submit} class="form">
+              <input type="email" required autocomplete="email" placeholder="you@example.com" value=${email} onInput=${(e) => setEmail(e.target.value)} />
+              ${state.error && html`<div class="form-error">${state.error}</div>`}
+              <button class="btn btn-primary btn-block" disabled=${state.step === "busy"}>
+                ${state.step === "busy" ? "One moment…" : joinCode ? "Join" : "Email me a sign-in link"}</button>
+            </form>`}
+        <p class="fine auth-foot">Books classes on ${CFG.scheduleName || "the class schedule"} for you, the moment booking opens.</p>
+      </div>
+    </div>`;
+}
+
+const logo = html`<svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
+  <rect width="32" height="32" rx="9" fill="var(--accent)" />
+  <path d="M9 16.5l4.5 4.5L23 11" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+</svg>`;
+
+// ---------------------------------------------------------------------------
+// App shell
+
+function useRoute() {
+  const [hash, setHash] = useState(location.hash);
+  useEffect(() => {
+    const f = () => setHash(location.hash);
+    addEventListener("hashchange", f);
+    return () => removeEventListener("hashchange", f);
+  }, []);
+  const parts = hash.replace(/^#\/?/, "").split("/");
+  return { name: parts[0] || "schedule", arg: parts[1] };
+}
+
+function App({ backend }) {
+  const route = useRoute();
+  const [session, setSession] = useState(undefined);
+  const [raw, setRaw] = useState(null);
+  const [error, setError] = useState(null);
+  const [linking, setLinking] = useState(null);
+  const [openSlot, setOpenSlot] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [toasts, setToasts] = useState([]);
+  const [now, setNow] = useState(new Date());
+  const [filters, setFilters] = useState({ q: "", formats: new Set(), mine: false });
+
+  const toast = useCallback((text, tone = "info") => {
+    const id = Math.random();
+    setToasts((t) => [...t, { id, text, tone }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4500);
+  }, []);
+
+  useEffect(() => {
+    backend.getSession().then(setSession);
+    backend.onAuthChange((s) => setSession(s));
+    const t = setInterval(() => setNow(new Date()), 30e3);
+    return () => clearInterval(t);
+  }, []);
+
+  const reload = useCallback(async () => {
+    try {
+      setRaw(await backend.load());
+      setError(null);
+    } catch (e) {
+      setError(e.message);
+    }
+  }, []);
+
+  useEffect(() => { if (session) reload(); }, [session]);
+  useEffect(() => {
+    if (!session) return;
+    const t = setInterval(reload, 60e3);
+    return () => clearInterval(t);
+  }, [session]);
+
+  // First visit: connect to the member's SuperSaaS account.
+  useEffect(() => {
+    if (!raw || raw.profile.linked_at || linking) return;
+    setLinking({ state: "busy" });
+    backend.link().then(() => { setLinking(null); reload(); }).catch((e) => setLinking({ state: "error", message: e.message }));
+  }, [raw]);
+
+  const data = useMemo(() => {
+    if (!raw) return null;
+    const classBySlot = new Map(raw.classes.map((c) => [c.slot_id, c]));
+    const requests = raw.requests.map((r) => ({ ...r, cls: classBySlot.get(r.slot_id) }));
+    return {
+      ...raw,
+      requests,
+      classBySlot,
+      reqBySlot: new Map(requests.map((r) => [r.slot_id, r])),
+      ruleByKey: new Map(raw.rules.map((r) => [ruleKey(r.class_name, r.weekday, r.local_time), r])),
+    };
+  }, [raw]);
+
+  const run = async (fn, okText) => {
+    setBusy(true);
+    try {
+      const res = await fn();
+      await reload();
+      const text = typeof okText === "function" ? okText(res) : okText;
+      if (text) toast(text, "good");
+    } catch (e) {
+      toast(e.message, "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const actions = {
+    request: (c, jw) => run(() => backend.requestClass(c.slot_id, jw), (r) =>
+      r.status === "booked" ? `Booked ${c.name}!` : r.status === "waitlisted" ? `You're on the waitlist for ${c.name}.`
+        : r.status === "scheduled" ? `We'll book ${c.name} when it opens.` : r.message || `Status: ${r.status}`),
+    cancel: (c) => run(() => backend.cancelClass(c.slot_id), (r) => r.status === "skipped" ? "Auto-book turned off for this class." : `Cancelled ${c.name}.`),
+    addRule: (c) => run(() => backend.addRule({ class_name: c.name, weekday: c.weekday, local_time: c.local_time, join_waitlist: true }),
+      `${c.name} will be booked every ${DAYS[c.weekday]}.`),
+    updateRule: (r, patch) => run(() => backend.updateRule(r.id, patch), patch.active === false ? "Paused." : "Resumed."),
+    deleteRule: (r) => run(() => backend.deleteRule(r.id), "Weekly auto-book removed."),
+  };
+
+  if (session === undefined) return html`<div class="loading"><div class="spinner"></div></div>`;
+  if (!session) return html`<${AuthScreen} backend=${backend} joinCode=${route.name === "join" ? route.arg : null} />`;
+  if (route.name === "join") { location.hash = "#/schedule"; }
+  if (error && !data) return html`<div class="loading"><div class="empty">${error}<br /><button class="btn btn-ghost mt" onClick=${reload}>Try again</button></div></div>`;
+  if (!data) return html`<div class="loading"><div class="spinner"></div></div>`;
+
+  const tabs = [["schedule", "Schedule"], ["plan", "My classes"], ["changes", "Changes"], ...(data.profile.is_admin ? [["admin", "Invite"]] : [])];
+  const myCount = data.requests.filter((r) => r.cls && new Date(r.cls.starts_at) > now && ["booked", "waitlisted", "scheduled"].includes(r.status)).length;
+  const st = data.status;
+  const page = route.name;
+
+  return html`
+    ${backend.mode === "demo" && html`<div class="demo-bar">Demo mode: real schedule, pretend bookings. Nothing is sent to the class site.</div>`}
+    <header class="top">
+      <a class="brand" href="#/schedule"><span class="logo">${logo}</span><span>${CFG.appName || "ClassClaim"}</span></a>
+      <nav class="tabs">
+        ${tabs.map(([k, label]) => html`<a href=${"#/" + k} class=${page === k ? "on" : ""}>${label}${k === "plan" && myCount > 0 && html`<span class="count">${myCount}</span>`}</a>`)}
+      </nav>
+      <div class="top-right">
+        <span class="sync ${st?.last_sync_ok === false ? "bad" : ""}" title=${st?.last_sync_error || ""}>
+          <i></i>${st?.last_sync_ok === false ? "Sync problem" : `Synced ${ago(st?.last_sync_at)}`}</span>
+        <button class="me" onClick=${() => setMenu(!menu)} aria-label="Account">
+          <span class="avatar">${(data.profile.full_name || data.profile.email)[0].toUpperCase()}</span>
+        </button>
+        ${menu && html`
+          <div class="scrim clear" onClick=${() => setMenu(false)}></div>
+          <div class="menu">
+            <div class="menu-head"><b>${data.profile.full_name || "Not linked yet"}</b><span>${data.profile.email}</span></div>
+            <label class="menu-item"><${Icon} name="bell" />Email me about bookings
+              <span class="switch sm"><input type="checkbox" checked=${data.profile.notify_email}
+                onChange=${(e) => run(() => backend.setNotify(data.profile.id, e.target.checked))} /><span></span></span></label>
+            <button class="menu-item" onClick=${() => { setMenu(false); run(() => backend.link(), "Synced with SuperSaaS."); }}>
+              <${Icon} name="refresh" />Refresh my bookings</button>
+            <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
+            <button class="menu-item" onClick=${() => backend.signOut()}><${Icon} name="close" />${backend.mode === "demo" ? "Reset demo" : "Sign out"}</button>
+          </div>`}
+      </div>
+    </header>
+
+    <main>
+      ${linking && html`<div class="notice ${linking.state === "error" ? "bad" : ""}">
+        ${linking.state === "busy" ? html`<div class="spinner sm"></div> Connecting to your SuperSaaS account…`
+          : html`<${Icon} name="alert" /> ${linking.message} <button class="btn btn-ghost btn-sm" onClick=${() => setLinking(null) || reload()}>Retry</button>`}
+      </div>`}
+      ${page === "plan" ? html`<${PlanView} data=${data} now=${now} onOpen=${setOpenSlot} actions=${actions} busy=${busy} />`
+        : page === "changes" ? html`<${ChangesView} data=${data} onOpen=${setOpenSlot} />`
+        : page === "admin" && data.profile.is_admin ? html`<${AdminView} backend=${backend} toast=${toast} />`
+        : html`<${ScheduleView} data=${data} now=${now} onOpen=${setOpenSlot} filters=${filters} setFilters=${setFilters} />`}
+    </main>
+
+    ${openSlot && html`<${ClassPanel} c=${data.classBySlot.get(openSlot)} data=${data} now=${now} busy=${busy}
+        actions=${actions} onClose=${() => setOpenSlot(null)} />`}
+    <${Toasts} toasts=${toasts} />`;
+}
+
+createBackend(CFG).then((backend) => render(html`<${App} backend=${backend} />`, document.getElementById("app")));

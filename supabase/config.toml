@@ -1,0 +1,5 @@
+project_id = "classclaim"
+
+# The api function checks sign-in itself (the invite page and cron jobs call it without a user).
+[functions.api]
+verify_jwt = false

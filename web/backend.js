@@ -1,0 +1,247 @@
+// Data layer: talks to Supabase when configured, otherwise runs a local demo.
+
+const SUPABASE_JS = "https://esm.sh/@supabase/supabase-js@2.46.1";
+
+export async function createBackend(cfg) {
+  if (!cfg.supabaseUrl || !cfg.supabaseAnonKey) return createDemoBackend();
+  const { createClient } = await import(SUPABASE_JS);
+  const sb = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+  const appUrl = location.origin + location.pathname;
+
+  const q = async (promise) => {
+    const { data, error } = await promise;
+    if (error) throw new Error(error.message);
+    return data;
+  };
+  const call = async (action, payload = {}) => {
+    const { data, error } = await sb.functions.invoke("api", { body: { action, ...payload } });
+    if (error) {
+      let msg = error.message;
+      try {
+        const body = await error.context.json();
+        if (body?.error) msg = body.error;
+      } catch { /* keep generic message */ }
+      throw new Error(msg);
+    }
+    return data;
+  };
+  const fetchAll = async (build) => {
+    const out = [];
+    for (let from = 0; ; from += 1000) {
+      const page = await q(build().range(from, from + 999));
+      out.push(...page);
+      if (page.length < 1000) return out;
+    }
+  };
+
+  return {
+    mode: "live",
+    async getSession() {
+      const { data } = await sb.auth.getSession();
+      return data.session;
+    },
+    onAuthChange(cb) {
+      sb.auth.onAuthStateChange((_event, session) => cb(session));
+    },
+    async signIn(email) {
+      const { error } = await sb.auth.signInWithOtp({
+        email,
+        options: { shouldCreateUser: false, emailRedirectTo: appUrl },
+      });
+      if (error) {
+        throw new Error(/signup|not found|not allowed/i.test(error.message)
+          ? "There's no account for that email yet. You'll need an invite link."
+          : error.message);
+      }
+    },
+    join: (code, email) => call("join", { code, email, redirect_to: appUrl }),
+    signOut: () => sb.auth.signOut(),
+
+    async load() {
+      const { data: { user } } = await sb.auth.getUser();
+      const since = new Date(Date.now() - 8 * 86400e3).toISOString();
+      const changesSince = new Date(Date.now() - 30 * 86400e3).toISOString();
+      const [profile, classes, requests, rules, changes, status] = await Promise.all([
+        q(sb.from("profiles").select("*").eq("id", user.id).single()),
+        fetchAll(() => sb.from("classes").select("*").gte("starts_at", since).order("starts_at").order("slot_id")),
+        fetchAll(() => sb.from("requests").select("*").eq("user_id", user.id).order("created_at")),
+        q(sb.from("rules").select("*").eq("user_id", user.id).order("weekday").order("local_time")),
+        q(sb.from("class_changes").select("*").gte("detected_at", changesSince)
+          .order("detected_at", { ascending: false }).limit(300)),
+        q(sb.from("site_status").select("*").maybeSingle()),
+      ]);
+      return { profile, classes, requests, rules, changes, status };
+    },
+
+    link: () => call("link"),
+    requestClass: (slot_id, join_waitlist) => call("request", { slot_id, join_waitlist }),
+    cancelClass: (slot_id) => call("cancel", { slot_id }),
+    setRequestStatus: (id, status) => q(sb.from("requests").update({ status }).eq("id", id)),
+    addRule: (rule) => q(sb.from("rules").insert(rule).select().single()),
+    updateRule: (id, patch) => q(sb.from("rules").update(patch).eq("id", id)),
+    deleteRule: (id) => q(sb.from("rules").delete().eq("id", id)),
+    setNotify: (id, value) => q(sb.from("profiles").update({ notify_email: value }).eq("id", id)),
+    listInvites: () => q(sb.from("invites").select("*").order("created_at", { ascending: false })),
+    createInvite: (opts) => call("invite", opts),
+    deleteInvite: (code) => q(sb.from("invites").delete().eq("code", code)),
+    listMembers: () => q(sb.from("profiles").select("*").order("created_at")),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Demo mode: a real schedule snapshot, shifted to the current week, with
+// bookings kept in this browser only.
+
+function createDemoBackend() {
+  const KEY = "classclaim-demo-v1";
+  let data = null;
+  let authCb = () => {};
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
+  const save = () => localStorage.setItem(KEY, JSON.stringify({ requests: data.requests, rules: data.rules, invites: data.invites }));
+  const now = () => new Date();
+
+  const shiftDate = (ymd, days) => {
+    const d = new Date(ymd + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  };
+  const shiftIso = (iso, days) => new Date(new Date(iso).getTime() + days * 86400e3).toISOString();
+
+  async function ensure() {
+    if (data) return;
+    const demo = await (await fetch("./demo-data.json")).json();
+    const weeks = Math.max(0, Math.floor((Date.now() - new Date(demo.generated_at).getTime()) / (7 * 86400e3)));
+    const days = weeks * 7;
+    const classes = demo.classes.map((c) => ({
+      ...c,
+      starts_at: shiftIso(c.starts_at, days),
+      ends_at: shiftIso(c.ends_at, days),
+      opens_at: shiftIso(c.opens_at, days),
+      local_date: shiftDate(c.local_date, days),
+    }));
+    const saved = JSON.parse(localStorage.getItem(KEY) || "null");
+    const upcoming = classes.filter((c) => new Date(c.starts_at) > now());
+    const sample = (i) => upcoming[Math.min(i, upcoming.length - 1)];
+    data = {
+      classes,
+      profile: { id: "demo", email: "you@example.com", full_name: "Demo Member", is_admin: true, notify_email: true, linked_at: now().toISOString() },
+      requests: saved?.requests ?? [],
+      rules: saved?.rules ?? [],
+      invites: saved?.invites ?? [],
+      status: { last_sync_at: demo.generated_at, last_sync_ok: true, lead_hours: demo.lead_hours, class_count: classes.length },
+      changes: upcoming.length > 40 ? [
+        { id: 1, slot_id: sample(12).slot_id, class_name: sample(12).name, starts_at: sample(12).starts_at, kind: "instructor", old_value: "Sam", new_value: sample(12).instructor, detected_at: new Date(Date.now() - 3 * 3600e3).toISOString(), sample: true },
+        { id: 2, slot_id: -1, class_name: sample(30).name, starts_at: sample(30).starts_at, kind: "removed", old_value: null, new_value: null, detected_at: new Date(Date.now() - 26 * 3600e3).toISOString(), sample: true },
+      ] : [],
+    };
+    materialize();
+  }
+
+  function materialize() {
+    for (const r of data.rules.filter((r) => r.active)) {
+      for (const c of data.classes) {
+        if (c.removed_at || new Date(c.starts_at) <= now()) continue;
+        if (c.name.toLowerCase() !== r.class_name.toLowerCase() || c.weekday !== r.weekday || c.local_time !== r.local_time) continue;
+        if (data.requests.some((q) => q.slot_id === c.slot_id)) continue;
+        data.requests.push({ id: uid(), user_id: "demo", slot_id: c.slot_id, rule_id: r.id, join_waitlist: r.join_waitlist, status: "scheduled", message: null, created_at: now().toISOString() });
+      }
+    }
+    save();
+  }
+
+  function bookNow(req, cls) {
+    const full = cls.booked >= cls.capacity;
+    if (full && !req.join_waitlist) {
+      Object.assign(req, { status: "failed", message: "The class was full and joining the waitlist is turned off." });
+    } else if (full) {
+      cls.waitlist += 1;
+      Object.assign(req, { status: "waitlisted", message: "Demo: added to the waitlist." });
+    } else {
+      cls.booked += 1;
+      Object.assign(req, { status: "booked", message: "Demo: booked instantly." });
+    }
+    req.completed_at = now().toISOString();
+  }
+
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+
+  return {
+    mode: "demo",
+    async getSession() { return { demo: true }; },
+    onAuthChange(cb) { authCb = cb; },
+    async signIn() {},
+    async join() { return { status: "invited" }; },
+    async signOut() { localStorage.removeItem(KEY); data = null; authCb({ demo: true }); },
+    async load() {
+      await ensure();
+      // Pretend the booking job ran for anything whose window has opened.
+      for (const r of data.requests.filter((r) => r.status === "scheduled")) {
+        const c = data.classes.find((c) => c.slot_id === r.slot_id);
+        if (c && new Date(c.opens_at) <= now() && new Date(c.starts_at) > now()) bookNow(r, c);
+      }
+      save();
+      return clone({ profile: data.profile, classes: data.classes, requests: data.requests, rules: data.rules, changes: data.changes, status: data.status });
+    },
+    async link() { return { full_name: data.profile.full_name, mine: [] }; },
+    async requestClass(slot_id, join_waitlist) {
+      const c = data.classes.find((c) => c.slot_id === slot_id);
+      let r = data.requests.find((r) => r.slot_id === slot_id);
+      if (!r) data.requests.push((r = { id: uid(), user_id: "demo", slot_id, created_at: now().toISOString() }));
+      Object.assign(r, { join_waitlist, status: "scheduled", message: null });
+      if (new Date(c.opens_at) <= now()) bookNow(r, c);
+      save();
+      return { status: r.status, message: r.message };
+    },
+    async cancelClass(slot_id) {
+      const r = data.requests.find((r) => r.slot_id === slot_id);
+      const c = data.classes.find((c) => c.slot_id === slot_id);
+      if (!r) return { status: "cancelled" };
+      if (r.status === "scheduled") Object.assign(r, { status: "skipped", message: "You turned off auto-booking for this class." });
+      else {
+        if (r.status === "booked") c.booked -= 1;
+        if (r.status === "waitlisted") c.waitlist -= 1;
+        Object.assign(r, { status: "cancelled", message: "Demo: cancelled." });
+      }
+      save();
+      return { status: r.status };
+    },
+    async setRequestStatus(id, status) {
+      const r = data.requests.find((r) => r.id === id);
+      if (r) r.status = status;
+      save();
+    },
+    async addRule(rule) {
+      if (data.rules.some((r) => r.class_name === rule.class_name && r.weekday === rule.weekday && r.local_time === rule.local_time)) {
+        throw new Error("You already auto-book that class every week.");
+      }
+      const r = { id: uid(), user_id: "demo", active: true, join_waitlist: true, created_at: now().toISOString(), ...rule };
+      data.rules.push(r);
+      materialize();
+      return clone(r);
+    },
+    async updateRule(id, patch) {
+      const r = data.rules.find((r) => r.id === id);
+      Object.assign(r, patch);
+      if (!r.active) data.requests = data.requests.filter((q) => !(q.rule_id === id && q.status === "scheduled"));
+      materialize();
+    },
+    async deleteRule(id) {
+      data.requests = data.requests.filter((q) => !(q.rule_id === id && q.status === "scheduled"));
+      data.rules = data.rules.filter((r) => r.id !== id);
+      save();
+    },
+    async setNotify(_id, value) { data.profile.notify_email = value; },
+    async listInvites() { return clone(data.invites); },
+    async createInvite(opts) {
+      const inv = {
+        code: uid().replace(/-/g, ""), note: opts.note || null, max_uses: Number(opts.max_uses) || 1, uses: 0,
+        expires_at: opts.days ? new Date(Date.now() + opts.days * 86400e3).toISOString() : null, created_at: now().toISOString(),
+      };
+      data.invites.unshift(inv);
+      save();
+      return inv;
+    },
+    async deleteInvite(code) { data.invites = data.invites.filter((i) => i.code !== code); save(); },
+    async listMembers() { return [clone(data.profile)]; },
+  };
+}
