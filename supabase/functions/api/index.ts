@@ -568,31 +568,14 @@ async function join(code: unknown, email: unknown, redirectTo: unknown) {
 
   const { data: ok } = await db.rpc("consume_invite", { invite_code: code });
   if (!ok) throw new HttpError(403, "This invite link is no longer valid. Ask for a new one.");
-  const { error } = await db.auth.admin.createUser({ email: addr, email_confirm: true });
-  if (error && !/already/i.test(error.message)) throw new HttpError(500, error.message);
-  return { status: "joined", session: await sessionFor(addr) };
-}
-
-// ---------------------------------------------------------------------------
-// Email-only sign-in, like the class site itself: anyone with an account (they joined through an
-// invite) signs in on a device by entering their email once. The session then stays on that device.
-
-async function sessionFor(addr: string) {
-  const { data, error } = await db.auth.admin.generateLink({ type: "magiclink", email: addr }); // sends no email
-  if (error) throw new HttpError(500, error.message);
-  // A throwaway client, so the shared service client never picks up a user's session.
-  const temp = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
-  const { data: v, error: vErr } = await temp.auth.verifyOtp({ token_hash: data.properties.hashed_token, type: "magiclink" });
-  if (vErr || !v.session) throw new HttpError(500, vErr?.message ?? "Could not start a session.");
-  return { access_token: v.session.access_token, refresh_token: v.session.refresh_token };
-}
-
-async function signIn(email: unknown) {
-  if (!isEmail(email)) throw new HttpError(400, "Please enter a valid email address.");
-  const addr = email.trim().toLowerCase();
-  const { data: profile } = await db.from("profiles").select("id").eq("email", addr).maybeSingle();
-  if (!profile) throw new HttpError(404, "There's no account for that email yet. You'll need an invite link.");
-  return { session: await sessionFor(addr) };
+  const { error } = await db.auth.admin.inviteUserByEmail(addr, {
+    redirectTo: typeof redirectTo === "string" && redirectTo.startsWith("http") ? redirectTo : APP_URL || undefined,
+  });
+  if (error) {
+    if (/already/i.test(error.message)) return { status: "exists" };
+    throw new HttpError(500, error.message);
+  }
+  return { status: "invited" };
 }
 
 async function createInvite(me: Profile & { is_admin: boolean }, body: Record<string, unknown>) {
@@ -628,7 +611,6 @@ Deno.serve(async (req) => {
       return json(await sync());
     }
     if (action === "join") return json(await join(body.code, body.email, body.redirect_to));
-    if (action === "signin") return json(await signIn(body.email));
 
     const me = await currentUser(req);
     switch (action) {
