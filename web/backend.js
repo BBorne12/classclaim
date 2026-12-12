@@ -5,7 +5,10 @@ const SUPABASE_JS = "https://esm.sh/@supabase/supabase-js@2.46.1";
 export async function createBackend(cfg) {
   if (!cfg.supabaseUrl || !cfg.supabaseAnonKey) return createDemoBackend();
   const { createClient } = await import(SUPABASE_JS);
-  const sb = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+  // Phones drop connections when the screen sleeps; never let a request hang forever.
+  const fetchWithTimeout = (input, init = {}) =>
+    fetch(input, init.signal ? init : { ...init, signal: AbortSignal.timeout(75e3) });
+  const sb = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { global: { fetch: fetchWithTimeout } });
   const appUrl = location.origin + location.pathname;
 
   const q = async (promise) => {

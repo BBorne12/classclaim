@@ -610,7 +610,9 @@ function App({ backend }) {
   useEffect(() => {
     if (!session) return;
     const t = setInterval(reload, 60e3);
-    return () => clearInterval(t);
+    const onShow = () => { if (document.visibilityState === "visible") reload(); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onShow); };
   }, [session]);
 
   // First visit: connect to the member's SuperSaaS account.
@@ -635,15 +637,21 @@ function App({ backend }) {
 
   const run = async (fn, okText) => {
     setBusy(true);
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("That took too long. Check your connection and try again.")), 80e3);
+    });
     try {
-      const res = await fn();
-      await reload();
+      const work = (async () => { const r = await fn(); await reload(); return r; })();
+      const res = await Promise.race([work, timeout]);
       const text = typeof okText === "function" ? okText(res) : okText;
       if (text) toast(text, "good");
     } catch (e) {
       toast(e.message, "bad");
+      reload();
     } finally {
-      setBusy(false);
+      clearTimeout(timer);
+      setBusy(false); // always unlock the buttons, even if a request stalled
     }
   };
 
