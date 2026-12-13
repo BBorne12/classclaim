@@ -832,9 +832,9 @@ function App({ backend }) {
           <div class="scrim clear" onClick=${() => setMenu(false)}></div>
           <div class="menu">
             <div class="menu-head"><b>${data.profile.full_name || "Not linked yet"}</b><span>${data.profile.email}</span></div>
-            <label class="menu-item"><${Icon} name="bell" />Email me about bookings
+            ${CFG.emailNotices && html`<label class="menu-item"><${Icon} name="bell" />Email me about bookings
               <span class="switch sm"><input type="checkbox" checked=${data.profile.notify_email}
-                onChange=${(e) => run(() => backend.setNotify(data.profile.id, e.target.checked))} /><span></span></span></label>
+                onChange=${(e) => run(() => backend.setNotify(data.profile.id, e.target.checked))} /><span></span></span></label>`}
             <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
             ${CFG.venmoUser && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
             <button class="menu-item" onClick=${() => backend.signOut()}><${Icon} name="close" />${backend.mode === "demo" ? "Reset demo" : "Sign out"}</button>
