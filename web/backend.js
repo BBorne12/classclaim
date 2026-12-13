@@ -9,7 +9,16 @@ export async function createBackend(cfg) {
   // Phones drop connections when the screen sleeps; never let a request hang forever.
   const fetchWithTimeout = (input, init = {}) =>
     fetch(input, init.signal ? init : { ...init, signal: AbortSignal.timeout(75e3) });
-  const sb = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { global: { fetch: fetchWithTimeout } });
+  // Sign-in lock kept inside this page only. The library's default lock is shared by every
+  // ClassClaim tab (and the installed app) and waits forever, so one tab frozen in the
+  // background on a phone could leave every new load stuck on the spinner.
+  let lockChain = Promise.resolve();
+  const pageLock = (_name, _timeout, fn) => {
+    const run = lockChain.then(() => fn());
+    lockChain = run.catch(() => {});
+    return run;
+  };
+  const sb = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { global: { fetch: fetchWithTimeout }, auth: { lock: pageLock } });
   const appUrl = location.origin + location.pathname;
 
   const q = async (promise) => {

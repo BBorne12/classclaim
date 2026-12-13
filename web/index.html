@@ -22,5 +22,14 @@
 <body>
   <div id="app"><div class="loading"><div class="spinner"></div></div></div>
   <noscript>ClassClaim needs JavaScript.</noscript>
+  <script>
+    // If the app hasn't started after 20 seconds, offer a reload instead of an endless spinner.
+    setTimeout(function () {
+      var a = document.getElementById("app");
+      if (a && a.firstElementChild && a.firstElementChild.className === "loading" && a.querySelector(".spinner") && !window.__appStarted) {
+        a.innerHTML = '<div class="loading"><div class="empty">ClassClaim is taking longer than usual to load.<br /><button class="btn btn-primary mt" onclick="location.reload()">Reload</button></div></div>';
+      }
+    }, 20000);
+  </script>
 </body>
 </html>

@@ -815,6 +815,7 @@ function useRoute() {
 function App({ backend }) {
   const route = useRoute();
   const [session, setSession] = useState(undefined);
+  const [stalled, setStalled] = useState(false);
   const [raw, setRaw] = useState(null);
   const [error, setError] = useState(null);
   const [linking, setLinking] = useState(null);
@@ -849,7 +850,9 @@ function App({ backend }) {
   }, []);
 
   useEffect(() => {
-    backend.getSession().then(setSession);
+    // Never wait forever: if the sign-in check stalls, show a way out instead of a spinner.
+    Promise.race([backend.getSession(), new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 15e3))])
+      .then(setSession).catch(() => setStalled(true));
     backend.onAuthChange((s) => setSession(s));
     const t = setInterval(() => setNow(new Date()), 30e3);
     return () => clearInterval(t);
@@ -925,6 +928,8 @@ function App({ backend }) {
   };
 
   if (route.name === "email" && route.arg) return html`<${EmailAction} backend=${backend} token=${route.arg} signedIn=${!!session} />`;
+  if (session === undefined && stalled) return html`<div class="loading"><div class="empty">ClassClaim is taking longer than usual to start.<br />
+    <button class="btn btn-primary mt" onClick=${() => location.reload()}>Reload</button></div></div>`;
   if (session === undefined) return html`<div class="loading"><div class="spinner"></div></div>`;
   if (!session) return html`<${AuthScreen} backend=${backend} />`;
   if (route.name === "join") { location.hash = "#/schedule"; }
@@ -991,4 +996,4 @@ function App({ backend }) {
     <${Toasts} toasts=${toasts} />`;
 }
 
-createBackend(CFG).then((backend) => render(html`<${App} backend=${backend} />`, document.getElementById("app")));
+createBackend(CFG).then((backend) => (window.__appStarted = true) && render(html`<${App} backend=${backend} />`, document.getElementById("app")));
