@@ -447,3 +447,14 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 /* Admin settings */
 .admin-settings .list li { align-items: center; }
 .admin-settings .list-main span { white-space: normal; }
+
+/* Monthly check-in */
+.notice.checkin { flex-wrap: wrap; font-weight: 500; }
+.notice.checkin b { font-weight: 700; }
+.notice-actions { display: flex; gap: 8px; margin-left: auto; }
+.checkin-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: -4px 0 12px; }
+.checkin-line a { color: var(--accent); font-weight: 600; }
+.trusted-toggle { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); cursor: pointer; white-space: nowrap; }
+.confirm-list { list-style: none; padding: 0; margin: 12px 0; text-align: left; }
+.confirm-list li { display: flex; flex-direction: column; padding: 9px 0; border-top: 1px solid var(--border); }
+.confirm-list li span { color: var(--text-2); font-size: 13px; }

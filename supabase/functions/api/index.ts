@@ -297,7 +297,7 @@ let linkKey: Promise<CryptoKey> | null = null;
 const getLinkKey = () => linkKey ??= crypto.subtle.importKey("raw", enc.encode("classclaim-email-links:" + SERVICE_KEY),
   { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 
-type LinkAction = "drop" | "stop" | "stop_morning";
+type LinkAction = "drop" | "stop" | "stop_morning" | "confirm" | "stop_confirm";
 async function makeToken(u: string, a: LinkAction, s: number | null, expires: number) {
   const body = b64url(enc.encode(JSON.stringify({ u, a, s, x: Math.floor(expires / 1000) })));
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await getLinkKey(), enc.encode(body)));
@@ -320,6 +320,14 @@ async function emailPeek(token: unknown) {
   const t = await readToken(token);
   if (t.a === "stop") return { action: "stop", email: t.who.email, already: !t.who.daily_email };
   if (t.a === "stop_morning") return { action: "stop_morning", email: t.who.email, already: !(t.who as { morning_email?: boolean }).morning_email };
+  if (t.a === "stop_confirm") return { action: "stop_confirm", email: t.who.email, already: (t.who as { confirm_email?: boolean }).confirm_email === false };
+  if (t.a === "confirm") {
+    let q = db.from("rules").select("id,class_name,weekday,local_time,lapsed").eq("user_id", t.u).eq("active", true);
+    if (t.s) q = q.eq("id", String(t.s));
+    const { data: rules } = await q.order("weekday").order("local_time");
+    return { action: "confirm", email: t.who.email, single: !!t.s,
+      rules: (rules ?? []).map((r) => ({ id: r.id, name: r.class_name, when: ruleWhen(r), lapsed: r.lapsed })) };
+  }
   const [{ data: c }, { data: r }] = await Promise.all([
     db.from("classes").select("name,starts_at,instructor,room").eq("slot_id", t.s!).maybeSingle(),
     db.from("requests").select("status").eq("user_id", t.u).eq("slot_id", t.s!).maybeSingle(),
@@ -330,6 +338,15 @@ async function emailPeek(token: unknown) {
 
 async function emailApply(token: unknown) {
   const t = await readToken(token);
+  if (t.a === "stop_confirm") {
+    await db.from("profiles").update({ confirm_email: false }).eq("id", t.u);
+    return { done: "stopped" };
+  }
+  if (t.a === "confirm") {
+    const { data, error } = await db.rpc("confirm_rules_for", { uid: t.u, rule_ids: t.s ? [String(t.s)] : null });
+    if (error) throw new HttpError(500, error.message);
+    return { done: "confirmed", count: data };
+  }
   if (t.a === "stop" || t.a === "stop_morning") {
     await db.from("profiles").update(t.a === "stop" ? { daily_email: false } : { morning_email: false }).eq("id", t.u);
     return { done: "stopped" };
@@ -418,6 +435,11 @@ const localDay = (offset = 0) => {
 };
 
 async function digest() {
+  const checkin = await checkins().catch((e) => { console.error("check-ins failed", e); return { error: String(e) }; });
+  return { checkin, ...(await emailDigest()) };
+}
+
+async function emailDigest() {
   const hour = Number(localParts().hour);
   const kind: Kind | null = hour === DIGEST_HOUR ? "evening" : hour === MORNING_HOUR ? "morning" : null;
   if (!kind) return { skipped: `only sends at ${MORNING_HOUR}:00 and ${DIGEST_HOUR}:00 local` };
@@ -438,6 +460,12 @@ async function digest() {
 // Admin: send yourself tomorrow's summary right now (for testing).
 async function digestTest(me: Profile & { is_admin: boolean; daily_email: boolean }, kind: unknown) {
   if (!me.is_admin) throw new HttpError(403, "Only the admin can send a test email.");
+  if (kind === "checkin") {
+    const { data: rules } = await db.from("rules").select("id,class_name,weekday,local_time").eq("user_id", me.id).eq("active", true).order("weekday");
+    if (!rules?.length) throw new HttpError(400, "Add a weekly class first, so the test has something to list.");
+    await checkinNotice(me, rules.map((r) => ({ user_id: me.id, rule_id: r.id, ...r })), cycleInfo(true), true);
+    return { sent: 1, to: me.email, kind: "checkin" };
+  }
   const k: Kind = kind === "morning" ? "morning" : "evening";
   await digestFor(me, localDay(k === "morning" ? 0 : 1), { always: true, kind: k });
   return { sent: 1, to: me.email, kind: k };
@@ -592,6 +620,115 @@ async function pushTest(me: Profile & { is_admin: boolean }) {
   const sent = await pushTo(me.id, msg);
   if (!sent) throw new HttpError(502, "No device accepted the notification. Try turning notifications off and on again.");
   return { sent, sample: next ? next.name : null };
+}
+
+// ---------------------------------------------------------------------------
+// Monthly check-in: on the 1st, members confirm the weekly classes they still want.
+// Reminders go out daily at 9 AM through the 5th; anything unconfirmed after that is paused.
+// The rules themselves (who's due, who's exempt) live in the database (0007_monthly_checkin.sql).
+
+const CHECKIN_LAST_DAY = 5;
+const CHECKIN_HOUR = 9;
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+type PendingRule = { user_id: string; rule_id: string; class_name: string; weekday: number; local_time: string };
+const ruleWhen = (r: { weekday: number; local_time: string }) => {
+  const [h, m] = r.local_time.split(":").map(Number);
+  return `${DAY_NAMES[r.weekday]}s at ${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+};
+const cycleInfo = (nextIfPast = false) => {
+  const lp = localParts();
+  const cycle = `${lp.year}-${lp.month}-01`;
+  const due = new Date(`${lp.year}-${lp.month}-${pad2(CHECKIN_LAST_DAY)}T12:00:00Z`);
+  if (nextIfPast && Number(lp.day) > CHECKIN_LAST_DAY) due.setUTCMonth(due.getUTCMonth() + 1); // tests: show the next deadline
+  const deadline = due.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
+  return { day: Number(lp.day), hour: Number(lp.hour), today: `${lp.year}-${lp.month}-${lp.day}`, cycle, deadline };
+};
+const groupByUser = (rows: PendingRule[]) => {
+  const m = new Map<string, PendingRule[]>();
+  for (const r of rows) m.set(r.user_id, [...(m.get(r.user_id) ?? []), r]);
+  return m;
+};
+const btn = (href: string, label: string, primary = false) => `<a href="${href}" style="display:inline-block;padding:${primary ? "11px 18px" : "7px 12px"};border-radius:8px;font-size:${primary ? 15 : 13}px;font-weight:700;text-decoration:none;white-space:nowrap;${primary ? "background:#3b5bdb;color:#fff" : "border:1px solid #d0d4dc;color:#3b5bdb"}">${label}</a>`;
+const emailShell = (p: Profile, inner: string, footer: string) => `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;padding:8px 4px;color:#16181d">
+    <table role="presentation" style="border-collapse:collapse;margin:0 0 14px"><tr>
+      <td style="padding:0 10px 0 0;vertical-align:middle"><a href="${APP_URL}"><img src="${APP_URL.replace(/\/?$/, "/")}icons/icon-192.png" width="36" height="36" alt="ClassClaim" style="display:block;border:0;border-radius:8px" /></a></td>
+      <td style="vertical-align:middle;font-size:18px;font-weight:700;color:#16181d">ClassClaim</td></tr></table>
+    <p style="font-size:15px">${p.full_name?.split(" ")[0] ? `Hi ${esc(p.full_name.split(" ")[0])},` : "Hi,"}</p>${inner}
+    <p style="color:#8b909b;font-size:12px;margin-top:26px">${footer}</p></div>`;
+
+// The reminder email (daily from the 1st through the 5th), plus a push.
+async function checkinNotice(p: Profile & { confirm_email?: boolean }, rules: PendingRule[], info: ReturnType<typeof cycleInfo>, test = false) {
+  const left = CHECKIN_LAST_DAY - info.day + 1;
+  const lastDay = !test && left <= 1;
+  const exp = Date.now() + 60 * 86400e3;
+  const all = `${APP_URL}#/email/${await makeToken(p.id, "confirm", null, exp)}`;
+  const stop = `${APP_URL}#/email/${await makeToken(p.id, "stop_confirm", null, Date.now() + 120 * 86400e3)}`;
+  const rows: string[] = [], lines: string[] = [];
+  for (const r of rules) {
+    const one = `${APP_URL}#/email/${await makeToken(p.id, "confirm", r.rule_id as unknown as number, exp)}`;
+    rows.push(`<tr><td style="padding:11px 0;border-top:1px solid #e3e5ea"><div style="font-weight:700;font-size:15px">${esc(r.class_name)}</div>
+      <div style="color:#4a4f59;font-size:13px">${esc(ruleWhen(r))}</div></td>
+      <td style="padding:11px 0;border-top:1px solid #e3e5ea;text-align:right">${btn(one, "Keep")}</td></tr>`);
+    lines.push(`${r.class_name}, ${ruleWhen(r)}\n  Keep: ${one}`);
+  }
+  const n = rules.length, cls = `weekly class${n === 1 ? "" : "es"}`;
+  const when = lastDay ? "<b>Today is the last day</b>" : `Please confirm by <b>${esc(info.deadline)}</b> (end of day)`;
+  const inner = `<p style="font-size:15px">It's time for the monthly check-in. ClassClaim is auto-booking ${n === 1 ? "this" : "these"} ${cls} for you.
+      ${when} to keep ${n === 1 ? "it" : "them"} going. Anything not kept will be paused. Classes already scheduled still book, and you can turn paused ones back on any time.</p>
+    <p style="margin:18px 0">${btn(all, n === 1 ? "Keep it" : `Keep all ${n}`, true)}</p>
+    <table style="width:100%;border-collapse:collapse">${rows.join("")}</table>
+    <p style="color:#4a4f59;font-size:13px;margin-top:16px">This keeps spots from being held for people who no longer come. You can also confirm in the app under <a href="${APP_URL}#/plan" style="color:#3b5bdb">My classes</a>.</p>`;
+  const footer = `You get this on the 1st of each month, and daily until you confirm. <a href="${stop}" style="color:#8b909b">Stop these emails</a> (your weekly classes will then pause each month unless you confirm in the app).`;
+  const subject = `${test ? "Test: " : ""}${lastDay ? "Last day to confirm" : `Confirm your ${cls} by ${info.deadline}`}`;
+  const text = `It's time for the monthly check-in. Confirm by ${info.deadline} to keep your ${cls}:\n\n${lines.join("\n\n")}\n\nKeep all: ${all}\n\nStop these emails: ${stop}`;
+  let emailed = false;
+  if ((p.confirm_email !== false || test) && RESEND_API_KEY && EMAIL_FROM) { await sendEmail(p.email, subject, emailShell(p, inner, footer), text, stop); emailed = true; }
+  await pushTo(p.id, { title: lastDay ? "Last day to confirm your weekly classes" : "Confirm your weekly classes",
+    body: `Keep auto-booking ${n} ${cls}: confirm by ${info.deadline}.`, url: `${APP_URL}#/plan`, tag: "checkin" }).catch(() => 0);
+  return emailed;
+}
+
+async function pausedNotice(p: Profile & { confirm_email?: boolean }, rules: PendingRule[]) {
+  const resume = `${APP_URL}#/email/${await makeToken(p.id, "confirm", null, Date.now() + 60 * 86400e3)}`;
+  const n = rules.length, cls = `weekly class${n === 1 ? "" : "es"}`;
+  const list = rules.map((r) => `<li><b>${esc(r.class_name)}</b>, ${esc(ruleWhen(r))}</li>`).join("");
+  const inner = `<p style="font-size:15px">Your ${cls} ${n === 1 ? "wasn't" : "weren't"} confirmed this month, so ClassClaim paused auto-booking for:</p>
+    <ul style="color:#4a4f59;padding-left:18px">${list}</ul>
+    <p style="font-size:15px">Classes that were already scheduled will still book. Want ${n === 1 ? "it" : "them"} back?</p>
+    <p style="margin:18px 0">${btn(resume, "Turn back on", true)}</p>`;
+  if (p.confirm_email !== false && RESEND_API_KEY && EMAIL_FROM) {
+    await sendEmail(p.email, `Weekly auto-booking paused`, emailShell(p, inner, "You can also turn them back on under My classes in the app."),
+      `Not confirmed this month, so auto-booking is paused for:\n${rules.map((r) => `- ${r.class_name}, ${ruleWhen(r)}`).join("\n")}\n\nTurn back on: ${resume}`);
+  }
+  await pushTo(p.id, { title: "Weekly auto-booking paused", body: `${n} ${cls} weren't confirmed. Tap to turn them back on.`, url: `${APP_URL}#/plan`, tag: "checkin" }).catch(() => 0);
+}
+
+// Runs every hour (from the digest job).
+async function checkins() {
+  const info = cycleInfo();
+  if (info.day > CHECKIN_LAST_DAY) {
+    const { data, error } = await db.rpc("lapse_unconfirmed");
+    if (error) throw error;
+    const byUser = groupByUser((data ?? []) as PendingRule[]);
+    if (byUser.size) {
+      const { data: people } = await db.from("profiles").select("*").in("id", [...byUser.keys()]);
+      for (const p of people ?? []) await pausedNotice(p, byUser.get(p.id)!).catch((e) => console.error("paused notice failed", p.id, e));
+    }
+    return { paused: data?.length ?? 0 };
+  }
+  if (info.hour < CHECKIN_HOUR) return { waiting: `reminders go out at ${CHECKIN_HOUR}:00` };
+  const { data, error } = await db.rpc("rules_pending_confirm");
+  if (error) throw error;
+  const byUser = groupByUser((data ?? []) as PendingRule[]);
+  if (!byUser.size) return { reminded: 0 };
+  const { data: people } = await db.from("profiles").select("*").in("id", [...byUser.keys()])
+    .or(`confirm_notice_on.is.null,confirm_notice_on.lt.${info.today}`);
+  let reminded = 0;
+  for (const p of people ?? []) {
+    await db.from("profiles").update({ confirm_notice_on: info.today, confirm_notice_cycle: info.cycle }).eq("id", p.id); // once a day
+    try { await checkinNotice(p, byUser.get(p.id)!, info); reminded++; } catch (e) { console.error("check-in notice failed", p.id, e); }
+  }
+  return { reminded };
 }
 
 // ---------------------------------------------------------------------------

@@ -501,6 +501,54 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
 // ---------------------------------------------------------------------------
 // My plan
 
+// Monthly check-in for weekly auto-booking (the server's rules are in 0007_monthly_checkin.sql):
+// on the 1st, rules last confirmed more than 14 days before it need confirming by the end of the 5th.
+const CHECKIN_LAST_DAY = 5;
+const localMidnight = (y, m, d) => {
+  const noon = Date.UTC(y, m - 1, d, 12);
+  const p = Object.fromEntries(fmt({ year: "numeric", month: "numeric", day: "numeric", hour: "numeric", hourCycle: "h23" })
+    .formatToParts(new Date(noon)).map((x) => [x.type, Number(x.value)]));
+  const offset = Date.UTC(p.year, p.month - 1, p.day, p.hour) - noon; // local minus UTC
+  return new Date(Date.UTC(y, m - 1, d) - offset);
+};
+function checkinState(data, now) {
+  const active = data.rules.filter((r) => r.active);
+  if (!active.length) return null;
+  const exempt = !!(data.profile.is_admin || data.profile.trusted);
+  const [y, m, d] = fYmd.format(now).split("-").map(Number);
+  const cutoff = (yy, mm) => localMidnight(yy, mm, 1).getTime() - 14 * 86400e3;
+  const stale = (r, yy, mm) => !r.lapsed && new Date(r.confirmed_at || 0).getTime() < cutoff(yy, mm);
+  const pending = exempt ? [] : active.filter((r) => stale(r, y, m));
+  const due = d <= CHECKIN_LAST_DAY && pending.length > 0;
+  // Next check-in: the first upcoming 1st where any kept rule needs confirming again.
+  let next = null;
+  for (let i = 1; i <= 3 && !next; i++) {
+    const yy = y + Math.floor((m - 1 + i) / 12), mm = ((m - 1 + i) % 12) + 1;
+    if (active.some((r) => stale(r, yy, mm))) next = localMidnight(yy, mm, 1);
+  }
+  return {
+    exempt, due, pending, pendingIds: new Set(pending.map((r) => r.id)),
+    lapsed: active.filter((r) => r.lapsed),
+    daysLeft: CHECKIN_LAST_DAY - d + 1,
+    deadline: ymdLabel(`${y}-${String(m).padStart(2, "0")}-${String(CHECKIN_LAST_DAY).padStart(2, "0")}`, { weekday: "short", month: "short", day: "numeric" }),
+    next,
+  };
+}
+
+function CheckinBanner({ data, now, actions, busy, review }) {
+  const ck = checkinState(data, now);
+  if (!ck?.due) return null;
+  const n = ck.pending.length;
+  return html`<div class="notice checkin">
+    <${Icon} name="repeat" />
+    <span><b>Monthly check-in:</b> keep auto-booking your ${n === 1 ? "weekly class" : `${n} weekly classes`}?${" "}${ck.daysLeft <= 1 ? "Today is the last day." : `Confirm by ${ck.deadline} (${ck.daysLeft} days left).`}</span>
+    <span class="notice-actions">
+      ${review && html`<a class="btn btn-ghost btn-sm" href="#/plan">Review</a>`}
+      <button class="btn btn-primary btn-sm" disabled=${busy} onClick=${() => actions.confirmRules(null)}>${n === 1 ? "Keep it" : "Keep all"}</button>
+    </span>
+  </div>`;
+}
+
 // Waitlist position among ClassClaim members only (others on the class site can't be seen).
 const aheadText = (n) => n === 0 ? "You're the first ClassClaim member on this waitlist."
   : `${n} ClassClaim member${n === 1 ? " is" : "s are"} ahead of you on this waitlist.`;
@@ -523,23 +571,36 @@ function PlanView({ data, now, onOpen, actions, busy }) {
       <div class="plan-col">
         <h2>Weekly auto-book</h2>
         <p class="lede">These classes are booked for you every week the moment booking opens.</p>
+        ${(() => {
+          const ck = checkinState(data, now);
+          if (!ck) return null;
+          if (ck.exempt) return html`<p class="fine checkin-line"><${Icon} name="check" size=${13} />${data.profile.is_admin ? "Admin" : "Trusted"} account: no monthly check-in needed.</p>`;
+          if (ck.due) return html`<${CheckinBanner} data=${data} now=${now} actions=${actions} busy=${busy} />`;
+          return html`<p class="fine checkin-line"><${Icon} name="check" size=${13} />Checked in.${ck.next ? ` Next check-in ${fDay.format(ck.next)} (in ${Math.max(1, Math.ceil((ck.next - now) / 86400e3))} days).` : ""}${data.profile.confirm_email === false && html` Email reminders are off. <a href="#/plan" onClick=${(e) => { e.preventDefault(); actions.setConfirmEmail(true); }}>Turn on</a>`}</p>`;
+        })()}
         ${data.rules.length === 0 && html`<div class="empty">No weekly classes yet. Open any class on the schedule and choose <b>Every week</b>.</div>`}
         ${data.rules.map((r) => {
           const next = nextFor(r);
           const f = fmtInfo(next?.format);
+          const ck = checkinState(data, now);
+          const needs = ck?.due && ck.pendingIds.has(r.id);
           return html`
-            <div class="rule ${r.active ? "" : "is-paused"}" key=${r.id} style=${{ "--fc": f.color }}>
+            <div class="rule ${r.active && !r.lapsed ? "" : "is-paused"}" key=${r.id} style=${{ "--fc": f.color }}>
               <div class="rule-main">
                 <b>${r.class_name}</b>
                 <span>${DAYS[r.weekday]}s · ${hhmmLabel(r.local_time)}</span>
                 ${next
                   ? html`<span class="fine">Next: ${fDay.format(new Date(next.starts_at))} · ${STATUS[classState(next, data.reqBySlot.get(next.slot_id), now)]?.label || opensLabel(next.opens_at, now)}</span>`
                   : html`<span class="warn-text"><${Icon} name="alert" size=${13} />Not on the upcoming schedule. It may have moved or been dropped.</span>`}
+                ${r.active && r.lapsed && html`<span class="warn-text"><${Icon} name="alert" size=${13} />Paused: not confirmed at the monthly check-in.</span>`}
+                ${needs && html`<span class="warn-text"><${Icon} name="repeat" size=${13} />Confirm by ${ck.deadline} to keep it.</span>`}
               </div>
               <div class="rule-actions">
-                <label class="switch" title=${r.active ? "Pause" : "Resume"}>
+                ${r.active && r.lapsed ? html`<button class="btn btn-soft btn-sm" disabled=${busy} onClick=${() => actions.confirmRules([r.id])}>Turn back on</button>`
+                  : needs ? html`<button class="btn btn-soft btn-sm" disabled=${busy} onClick=${() => actions.confirmRules([r.id])}>Keep</button>`
+                  : html`<label class="switch" title=${r.active ? "Pause" : "Resume"}>
                   <input type="checkbox" checked=${r.active} disabled=${busy} onChange=${(e) => actions.updateRule(r, { active: e.target.checked })} /><span></span>
-                </label>
+                </label>`}
                 <button class="icon-btn" disabled=${busy} onClick=${() => confirm(`Stop auto-booking ${r.class_name} every week?`) && actions.deleteRule(r)} aria-label="Remove"><${Icon} name="trash" /></button>
               </div>
             </div>`;
@@ -641,10 +702,11 @@ function AdminSettings({ backend, settings, run, busy }) {
           </div>
         </li>
         ${CFG.emailNotices && html`<li>
-          <div class="list-main"><b>Test emails</b><span>Send yourself today's morning or tomorrow's evening summary now.</span></div>
+          <div class="list-main"><b>Test emails</b><span>Send yourself today's morning or tomorrow's evening summary, or the monthly check-in, now.</span></div>
           <div class="request-actions">
             <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.sendTestDigest("morning"), (r) => `Morning test sent to ${r.to}.`)}>Morning</button>
             <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.sendTestDigest("evening"), (r) => `Evening test sent to ${r.to}.`)}>Evening</button>
+            <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.sendTestDigest("checkin"), (r) => `Check-in test sent to ${r.to}.`)}>Check-in</button>
           </div>
         </li>`}
       </ul>
@@ -712,6 +774,9 @@ function RequestsView({ backend, toast, onChange, settings, run, busy }) {
               <div class="avatar">${(m.full_name || m.email)[0].toUpperCase()}</div>
               <div class="list-main"><b>${m.full_name || "Not linked yet"}${m.is_admin && html` <span class="pill pill-info">Admin</span>`}</b><span>${m.email}</span></div>
               <div class="list-status fine">${m.linked_at ? `active ${ago(m.linked_at)}` : "hasn't signed in yet"}</div>
+              ${!m.is_admin && html`<label class="trusted-toggle" title="Trusted members skip the monthly check-in">Trusted
+                <span class="switch sm"><input type="checkbox" checked=${!!m.trusted} disabled=${busy}
+                  onChange=${(e) => run(() => backend.setTrusted(m.id, e.target.checked).then(reload), e.target.checked ? `${m.full_name || m.email} won't need monthly check-ins.` : `${m.full_name || m.email} will do monthly check-ins again.`)} /><span></span></span></label>`}
             </li>`)}
         </ul>
       </div>
@@ -769,7 +834,30 @@ function EmailAction({ backend, token, signedIn }) {
   let body;
   if (state.step === "loading") body = html`<div class="loading" style="min-height:120px"><div class="spinner"></div></div>`;
   else if (state.step === "error") body = html`<h1>Link not available</h1><p>${state.message}</p>${home}`;
-  else if (state.step === "done") {
+  else if (state.step === "done" && i.action === "confirm") {
+    const n = state.result?.count ?? i.rules.length;
+    body = html`<div class="auth-icon good"><${Icon} name="check" size=${26} /></div><h1>${n === 1 ? "Kept" : "All kept"}</h1>
+      <p>ClassClaim will keep auto-booking ${n === 1 ? "this class" : `your ${n} weekly classes`}. Thanks for checking in! See you at next month's check-in.</p>${home}`;
+  } else if (state.step === "done" && i.action === "stop_confirm") {
+    body = html`<div class="auth-icon good"><${Icon} name="check" size=${26} /></div><h1>Emails stopped</h1>
+      <p>You won't get check-in emails anymore. Your weekly classes still need confirming each month: open ClassClaim between the 1st and the 5th and tap <b>Keep all</b>, or they'll pause.</p>${home}`;
+  } else if (i.action === "confirm") {
+    const n = i.rules.length;
+    body = !n ? html`<h1>Nothing to confirm</h1><p>${i.single ? "That weekly class was removed or turned off." : "You don't have any weekly classes right now."}</p>${home}`
+      : html`<h1>${n === 1 ? "Keep this weekly class?" : `Keep your ${n} weekly classes?`}</h1>
+      <ul class="confirm-list">${i.rules.map((r) => html`<li><b>${r.name}</b><span>${r.when}${r.lapsed ? " · paused" : ""}</span></li>`)}</ul>
+      <p>ClassClaim will keep booking ${n === 1 ? "it" : "them"} every week the moment booking opens${i.rules.some((r) => r.lapsed) ? ", and paused ones start again" : ""}.</p>
+      ${state.error && html`<div class="form-error">${state.error}</div>`}
+      <button class="btn btn-primary btn-block" disabled=${state.step === "busy"} onClick=${confirmIt}>${state.step === "busy" ? "One moment…" : n === 1 ? "Keep it" : "Keep all"}</button>
+      ${home}`;
+  } else if (i.action === "stop_confirm") {
+    body = html`<h1>Stop check-in emails?</h1>
+      <p>${i.already ? "Check-in emails are already off for " : "This turns off the monthly check-in emails for "}<b>${i.email}</b>.</p>
+      <p>Your weekly classes will still need confirming each month in the app, or they'll pause.</p>
+      ${state.error && html`<div class="form-error">${state.error}</div>`}
+      ${!i.already && html`<button class="btn btn-primary btn-block" disabled=${state.step === "busy"} onClick=${confirmIt}>${state.step === "busy" ? "One moment…" : "Stop emails"}</button>`}
+      ${home}`;
+  } else if (state.step === "done") {
     body = i.action === "stop" || i.action === "stop_morning"
       ? html`<div class="auth-icon good"><${Icon} name="check" size=${26} /></div><h1>Emails stopped</h1>
           <p>You won't get the ${i.action === "stop" ? "evening" : "morning"} summary anymore. You can turn it back on any time from the menu in ClassClaim.</p>${home}`
@@ -935,7 +1023,10 @@ function App({ backend }) {
     }
   };
   const [toasts, setToasts] = useState([]);
-  const [now, setNow] = useState(new Date());
+  // Demo only: ?demo&now=2027-01-03T10:00 pretends it's that moment (for trying the monthly check-in).
+  const fakeNow = backend.mode === "demo" && new URLSearchParams(location.search).get("now");
+  const clock = () => (fakeNow ? new Date(fakeNow) : new Date());
+  const [now, setNow] = useState(clock());
   const [filters, setFilters] = useState({ q: "", formats: new Set(), mine: false });
 
   const toast = useCallback((text, tone = "info") => {
@@ -949,7 +1040,7 @@ function App({ backend }) {
     Promise.race([backend.getSession(), new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 15e3))])
       .then(setSession).catch(() => setStalled(true));
     backend.onAuthChange((s) => setSession(s));
-    const t = setInterval(() => setNow(new Date()), 30e3);
+    const t = setInterval(() => setNow(clock()), 30e3);
     return () => clearInterval(t);
   }, []);
 
@@ -1021,6 +1112,8 @@ function App({ backend }) {
       `${c.name} will be booked every ${DAYS[c.weekday]}.`),
     updateRule: (r, patch) => run(() => backend.updateRule(r.id, patch), patch.active === false ? "Paused." : "Resumed."),
     deleteRule: (r) => run(() => backend.deleteRule(r.id), "Weekly auto-book removed."),
+    confirmRules: (ids) => run(() => backend.confirmRules(ids), ids ? "Kept. It'll keep booking every week." : "All kept. Thanks for checking in!"),
+    setConfirmEmail: (v) => run(() => backend.setConfirmEmail(data.profile.id, v), v ? "Check-in emails are back on." : "Check-in emails turned off."),
   };
 
   if (route.name === "email" && route.arg) return html`<${EmailAction} backend=${backend} token=${route.arg} signedIn=${!!session} />`;
@@ -1087,7 +1180,7 @@ function App({ backend }) {
         : page === "changes" ? html`<${ChangesView} data=${data} onOpen=${setOpenSlot} />`
         : page === "requests" && data.profile.is_admin ? html`<${RequestsView} backend=${backend} toast=${toast} onChange=${reload} settings=${data.settings} run=${run} busy=${busy} />`
         : page === "invite" ? html`<${InviteView} data=${data} toast=${toast} />`
-        : html`<${ScheduleView} data=${data} now=${now} onOpen=${setOpenSlot} filters=${filters} setFilters=${setFilters} />`}
+        : html`<${CheckinBanner} data=${data} now=${now} actions=${actions} busy=${busy} review=${true} /><${ScheduleView} data=${data} now=${now} onOpen=${setOpenSlot} filters=${filters} setFilters=${setFilters} />`}
     </main>
 
     ${openSlot && html`<${ClassPanel} c=${data.classBySlot.get(openSlot)} data=${data} now=${now} busy=${busy}

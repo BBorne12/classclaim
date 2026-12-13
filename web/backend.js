@@ -90,6 +90,9 @@ export async function createBackend(cfg) {
     sendTestDigest: (kind = "evening") => call("digest_test", { kind }),
     emailPeek: (token) => call("email_peek", { token }),
     emailApply: (token) => call("email_apply", { token }),
+    confirmRules: (ids = null) => q(sb.rpc("confirm_rules", { rule_ids: ids })),
+    setTrusted: (uid, value) => q(sb.rpc("set_trusted", { uid, value })),
+    setConfirmEmail: (id, value) => q(sb.from("profiles").update({ confirm_email: value }).eq("id", id)),
     pushKey: () => call("push_key"),
     pushSubscribe: (subscription, device, quiet = false) => call("push_subscribe", { subscription, device, quiet }),
     pushUnsubscribe: (endpoint) => call("push_unsubscribe", { endpoint }),
@@ -117,7 +120,8 @@ function createDemoBackend() {
   let authCb = () => {};
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
   const save = () => localStorage.setItem(KEY, JSON.stringify({ requests: data.requests, rules: data.rules }));
-  const now = () => new Date();
+  const fakeNow = new URLSearchParams(location.search).get("now"); // ?demo&now=… pretends it's that moment
+  const now = () => (fakeNow ? new Date(fakeNow) : new Date());
 
   const shiftDate = (ymd, days) => {
     const d = new Date(ymd + "T00:00:00Z");
@@ -239,13 +243,14 @@ function createDemoBackend() {
       if (data.rules.some((r) => r.class_name === rule.class_name && r.weekday === rule.weekday && r.local_time === rule.local_time)) {
         throw new Error("You already auto-book that class every week.");
       }
-      const r = { id: uid(), user_id: "demo", active: true, join_waitlist: true, created_at: now().toISOString(), ...rule };
+      const r = { id: uid(), user_id: "demo", active: true, join_waitlist: true, created_at: now().toISOString(), confirmed_at: now().toISOString(), lapsed: false, ...rule };
       data.rules.push(r);
       materialize();
       return clone(r);
     },
     async updateRule(id, patch) {
       const r = data.rules.find((r) => r.id === id);
+      if (patch.active && !r.active) Object.assign(r, { confirmed_at: now().toISOString(), lapsed: false });
       Object.assign(r, patch);
       if (!r.active) data.requests = data.requests.filter((q) => !(q.rule_id === id && q.status === "scheduled"));
       materialize();
@@ -259,6 +264,14 @@ function createDemoBackend() {
     async setDailyEmail(_id, value) { data.profile.daily_email = value; },
     async setMorningEmail(_id, value) { data.profile.morning_email = value; },
     async setShowSupport(value) { data.settings = { show_support: value }; },
+    async confirmRules(ids = null) {
+      const hit = data.rules.filter((r) => r.active && (!ids || ids.includes(r.id)));
+      hit.forEach((r) => Object.assign(r, { confirmed_at: now().toISOString(), lapsed: false }));
+      materialize();
+      return hit.length;
+    },
+    async setTrusted() { throw new Error("Members can't be changed in the demo."); },
+    async setConfirmEmail(_id, value) { data.profile.confirm_email = value; },
     async emailPeek() { throw new Error("Email links don't work in the demo."); },
     async pushTest() { throw new Error("Notifications don't work in the demo."); },
     async listAccessRequests() { return clone(data.access); },
