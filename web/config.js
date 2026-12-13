@@ -8,7 +8,7 @@ window.CLASSCLAIM_CONFIG = {
   timeZone: "America/Indiana/Indianapolis",
   // Venmo username (without the @) for the optional "Support ClassClaim" item in the account menu.
   // Leave empty to hide it.
-  venmoUser: "",
+  venmoUser: "Benjamin-Borne-6",
   // Color groups used by the schedule (the number SuperSaaS gives each class).
   formats: {
     1: { label: "Cardio", color: "#e5484d" },
