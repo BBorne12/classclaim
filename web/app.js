@@ -109,6 +109,8 @@ const ICONS = {
   heart: "M12 20.5s-7.5-4.6-9.3-9.4C1.4 7.6 3.6 4 7.2 4c2 0 3.6 1.1 4.8 2.8C13.2 5.1 14.8 4 16.8 4c3.6 0 5.8 3.6 4.5 7.1-1.8 4.8-9.3 9.4-9.3 9.4z",
 };
 
+const DISCLAIMER = "ClassClaim isn't affiliated with the Monon Community Center. It works with their booking site as it is today, so it could stop working if they make changes. Always check the official schedule for anything important.";
+
 // Optional support, only ever opened from the account menu.
 function SupportDialog({ onClose }) {
   const user = CFG.venmoUser;
@@ -663,6 +665,7 @@ function AuthScreen({ backend }) {
       <div class="auth-card">
         <div class="brand brand-lg"><span class="logo">${logo}</span>${CFG.appName || "ClassClaim"}</div>
         ${body}
+        <p class="fine auth-foot">${DISCLAIMER}</p>
       </div>
     </div>`;
 }
@@ -696,6 +699,20 @@ function App({ backend }) {
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState(false);
   const [support, setSupport] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  // Refresh the class schedule and this member's own bookings from the class site.
+  const syncNow = async () => {
+    setSyncing(true);
+    try {
+      const [r] = await Promise.all([backend.syncNow(), backend.link()]);
+      await reload();
+      toast(r?.skipped ? "Already up to date (synced in the last few minutes)." : "Synced with the class site.", "good");
+    } catch (e) {
+      toast(e.message, "bad");
+    } finally {
+      setSyncing(false);
+    }
+  };
   const [toasts, setToasts] = useState([]);
   const [now, setNow] = useState(new Date());
   const [filters, setFilters] = useState({ q: "", formats: new Set(), mine: false });
@@ -803,8 +820,10 @@ function App({ backend }) {
         ${tabs.map(([k, label]) => html`<a href=${"#/" + k} class=${page === k ? "on" : ""}>${label}${k === "plan" && myCount > 0 && html`<span class="count">${myCount}</span>`}${k === "requests" && pendingCount > 0 && html`<span class="count count-alert">${pendingCount}</span>`}</a>`)}
       </nav>
       <div class="top-right">
-        <span class="sync ${st?.last_sync_ok === false ? "bad" : ""}" title=${st?.last_sync_error || ""}>
-          <i></i>${st?.last_sync_ok === false ? "Sync problem" : `Synced ${ago(st?.last_sync_at)}`}</span>
+        <button class="sync ${st?.last_sync_ok === false ? "bad" : ""} ${syncing ? "spinning" : ""}" onClick=${syncNow} disabled=${syncing}
+          title=${st?.last_sync_ok === false ? (st?.last_sync_error || "Sync problem") : "Sync now"} aria-label="Sync now">
+          <i></i><span>${syncing ? "Syncing…" : st?.last_sync_ok === false ? "Sync problem" : `Synced ${ago(st?.last_sync_at)}`}</span>
+          <${Icon} name="refresh" size=${15} /></button>
         <${ThemeToggle} />
         <button class="me" onClick=${() => setMenu(!menu)} aria-label="Account">
           <span class="avatar">${(data.profile.full_name || data.profile.email)[0].toUpperCase()}</span>
@@ -816,11 +835,10 @@ function App({ backend }) {
             <label class="menu-item"><${Icon} name="bell" />Email me about bookings
               <span class="switch sm"><input type="checkbox" checked=${data.profile.notify_email}
                 onChange=${(e) => run(() => backend.setNotify(data.profile.id, e.target.checked))} /><span></span></span></label>
-            <button class="menu-item" onClick=${() => { setMenu(false); run(() => backend.link(), "Synced with SuperSaaS."); }}>
-              <${Icon} name="refresh" />Refresh my bookings</button>
             <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
             ${CFG.venmoUser && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
             <button class="menu-item" onClick=${() => backend.signOut()}><${Icon} name="close" />${backend.mode === "demo" ? "Reset demo" : "Sign out"}</button>
+            <p class="menu-note">${DISCLAIMER}</p>
           </div>`}
       </div>
     </header>

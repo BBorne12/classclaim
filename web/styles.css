@@ -369,7 +369,7 @@ main { max-width: 1480px; margin: 0 auto; padding: 22px 24px 60px; }
 @media (max-width: 720px) {
   body { font-size: 15px; }
   /* The top bar scrolls away on phones so the pinned day bar gets the space */
-  .top { position: static; padding: 0 14px; gap: 10px; height: auto; min-height: 56px; flex-wrap: wrap; }
+  .top { position: relative; z-index: 25; padding: 0 14px; gap: 10px; height: auto; min-height: 56px; flex-wrap: wrap; }
   .tabs { order: 3; width: 100%; overflow-x: auto; padding-bottom: 8px; }
   .tabs { gap: 2px; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }
@@ -423,3 +423,14 @@ main { max-width: 1480px; margin: 0 auto; padding: 22px 24px 60px; }
 .auth-icon.heart { background: var(--bad-soft); color: var(--bad); }
 .btn-venmo { background: #008cff; color: #fff; margin-top: 8px; padding: 12px 16px; font-size: 15px; }
 .btn-venmo:hover { filter: brightness(1.08); }
+
+/* Sync-now button and the small print */
+button.sync { border: 1px solid transparent; background: none; cursor: pointer; padding: 5px 8px; border-radius: 8px; font: inherit; font-size: 12px; }
+button.sync:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+button.sync:disabled { cursor: default; }
+button.sync.spinning .icon { animation: spin .8s linear infinite; }
+.menu-note { margin: 6px 4px 2px; padding: 10px 6px 4px; border-top: 1px solid var(--border); font-size: 11.5px; line-height: 1.45; color: var(--text-3); }
+@media (max-width: 720px) {
+  button.sync { display: inline-flex; padding: 6px; }
+  button.sync span, button.sync i { display: none; }
+}

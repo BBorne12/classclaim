@@ -70,6 +70,7 @@ export async function createBackend(cfg) {
     },
 
     link: () => call("link"),
+    syncNow: () => call("sync"),
     requestClass: (slot_id, join_waitlist) => call("request", { slot_id, join_waitlist }),
     cancelClass: (slot_id) => call("cancel", { slot_id }),
     setRequestStatus: (id, status) => q(sb.from("requests").update({ status }).eq("id", id)),
@@ -181,6 +182,7 @@ function createDemoBackend() {
         pending: data.access.filter((r) => r.status === "pending") });
     },
     async link() { return { full_name: data.profile.full_name, mine: [] }; },
+    async syncNow() { await new Promise((r) => setTimeout(r, 600)); data.status.last_sync_at = now().toISOString(); return {}; },
     async requestClass(slot_id, join_waitlist) {
       const c = data.classes.find((c) => c.slot_id === slot_id);
       let r = data.requests.find((r) => r.slot_id === slot_id);
