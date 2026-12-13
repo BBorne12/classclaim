@@ -129,9 +129,7 @@ function useInstall() {
   const [, bump] = useState(0);
   useEffect(() => { const f = () => bump((n) => n + 1); installState.subs.add(f); return () => installState.subs.delete(f); }, []);
   return {
-    // iPhone home-screen apps don't share Safari's sign-in, and email links always open in Safari,
-    // so installing there would leave people signed out. Hidden on iPhone until sign-in by code exists.
-    hidden: isInstalled() || isIOS(),
+    hidden: isInstalled(),
     async install(showHelp) {
       const e = installState.evt;
       if (!e) return showHelp();
@@ -151,7 +149,7 @@ function InstallDialog({ onClose }) {
       <button class="icon-btn dialog-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
       <div class="auth-icon">${logo}</div>
       <h2 id="install-title">Install ClassClaim</h2>
-      <p>Put ClassClaim on your home screen. It opens full screen like a regular app, and you stay signed in.</p>
+      <p>Put ClassClaim on your home screen. It opens full screen like a regular app.</p>
       <ol class="install-steps">
         ${ios ? html`
           ${step("share", html`Tap the <b>Share</b> button (the square with an arrow) in Safari's toolbar.`)}
@@ -165,7 +163,7 @@ function InstallDialog({ onClose }) {
           ${step("download", html`In Chrome or Edge, click the <b>install</b> icon at the right end of the address bar.`)}
           ${step("dots", html`Or open the browser's <b>⋮</b> menu and choose <b>Install ClassClaim</b> (in Chrome: <b>Cast, save and share</b> → <b>Install page as app</b>).`)}`}
       </ol>
-      ${ios && html`<p class="fine">On iPhone, use Safari for this step.</p>`}
+      ${ios && html`<p class="fine">On iPhone, use Safari for this step. The first time you open the app, sign in once more with your email: type the code from the email into the app (the link would open Safari instead).</p>`}
       <button class="btn btn-primary btn-block" onClick=${onClose}>Got it</button>
     </div>`;
 }
@@ -733,14 +731,29 @@ function AuthScreen({ backend }) {
     <a class="btn btn-soft btn-block" href=${demoUrl}><${Icon} name="bolt" />Try the demo</a>
     <p class="fine center">The demo uses the real class schedule with pretend bookings, so you can see how it works.</p>`;
   const again = html`<button class="linkish" onClick=${() => setState({ step: "form" })}>Use a different email</button>`;
+  const [code, setCode] = useState("");
+  const verify = async (e) => {
+    e.preventDefault();
+    setState((s) => ({ ...s, verifying: true, codeError: null }));
+    try { await backend.verifyCode(email.trim(), code.replace(/\D/g, "")); }
+    catch (err) { setState((s) => ({ ...s, verifying: false, codeError: /expired|invalid/i.test(err.message) ? "That code didn't work. Check it, or go back and send a new one." : err.message })); }
+  };
 
   let body;
   if (state.step === "link_sent") {
     body = html`
       <div class="auth-icon good"><${Icon} name="check" size=${26} /></div>
       <h1>Check your email</h1>
-      <p>We sent a sign-in link to <b>${email.trim()}</b>. Open it <strong>on this device</strong>, and this device will stay signed in from then on.</p>
-      <p class="fine">On a phone, if the link opens inside your email app, long-press it and choose to open it in your browser instead.</p>
+      <p>We sent a sign-in email to <b>${email.trim()}</b>. Type the code from it here, or tap its link on this device. Either way, this device stays signed in from then on.</p>
+      <form onSubmit=${verify} class="form">
+        <label>Code from the email
+          <input class="code-input" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="12" required
+            placeholder="123456" value=${code} onInput=${(e) => setCode(e.target.value)} /></label>
+        ${state.codeError && html`<div class="form-error">${state.codeError}</div>`}
+        <button class="btn btn-primary btn-block" disabled=${state.verifying || code.replace(/\D/g, "").length < 6}>
+          ${state.verifying ? "Signing in…" : "Sign in"}</button>
+      </form>
+      <p class="fine">It can take a minute to arrive. Check spam if you don't see it.</p>
       ${again}`;
   } else if (state.step === "requested" || state.step === "pending") {
     body = html`

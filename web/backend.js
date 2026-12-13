@@ -50,6 +50,7 @@ export async function createBackend(cfg) {
     // Welcome screen: sends a sign-in link if approved, otherwise files or reports an access request.
     start: (email) => call("start", { email, redirect_to: appUrl }),
     signOut: () => sb.auth.signOut(),
+    verifyCode: async (email, token) => { const { error } = await sb.auth.verifyOtp({ email, token, type: "email" }); if (error) throw error; },
 
     async load() {
       const { data: { user } } = await sb.auth.getUser();
@@ -173,6 +174,7 @@ function createDemoBackend() {
     async getSession() { return { demo: true }; },
     onAuthChange(cb) { authCb = cb; },
     async start() { return { status: "link_sent" }; },
+    async verifyCode() { throw new Error("Codes don't work in the demo."); },
     async signOut() { localStorage.removeItem(KEY); data = null; authCb({ demo: true }); },
     async load() {
       await ensure();

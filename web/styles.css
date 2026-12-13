@@ -440,3 +440,5 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .install-steps li { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.4; }
 .step-icon { flex: none; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
   background: var(--accent-soft); color: var(--accent); }
+
+.code-input { font-size: 22px !important; letter-spacing: 0.3em; text-align: center; font-variant-numeric: tabular-nums; }
