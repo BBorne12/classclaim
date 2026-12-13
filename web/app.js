@@ -481,64 +481,59 @@ function ChangesView({ data, onOpen }) {
 }
 
 // ---------------------------------------------------------------------------
-// Admin
+// Requests (admin only) and inviting friends (everyone)
 
-function AdminView({ backend, toast }) {
-  const [invites, setInvites] = useState([]);
+function RequestsView({ backend, toast, onChange }) {
+  const [list, setList] = useState(null);
   const [members, setMembers] = useState([]);
-  const [form, setForm] = useState({ note: "", max_uses: 1, days: 14 });
-  const [made, setMade] = useState(null);
-  const base = location.origin + location.pathname;
-  const link = (code) => `${base}#/join/${code}`;
-  const reload = () => Promise.all([backend.listInvites(), backend.listMembers()]).then(([i, m]) => { setInvites(i); setMembers(m); });
-  useEffect(() => { reload().catch((e) => toast(e.message, "bad")); }, []);
+  const [busyId, setBusyId] = useState(null);
+  const reload = () => Promise.all([backend.listAccessRequests(), backend.listMembers()])
+    .then(([r, m]) => { setList(r); setMembers(m); onChange?.(); })
+    .catch((e) => toast(e.message, "bad"));
+  useEffect(() => { reload(); }, []);
 
-  const create = async (e) => {
-    e.preventDefault();
+  const decide = async (r, approve) => {
+    if (!approve && !confirm(`Reject ${r.full_name || r.email}?`)) return;
+    setBusyId(r.id);
     try {
-      const inv = await backend.createInvite({ note: form.note, max_uses: Number(form.max_uses), days: Number(form.days) });
-      setMade(inv);
-      setForm({ ...form, note: "" });
-      reload();
-    } catch (err) { toast(err.message, "bad"); }
+      await backend.decideRequest(r.id, approve);
+      toast(approve ? `Approved. ${r.full_name || r.email} has been emailed a sign-in link.` : "Request rejected.", "good");
+      await reload();
+    } catch (e) { toast(e.message, "bad"); } finally { setBusyId(null); }
   };
-  const copy = (text) => navigator.clipboard.writeText(text).then(() => toast("Link copied", "good"));
 
+  if (!list) return html`<div class="loading"><div class="spinner"></div></div>`;
+  const pending = list.filter((r) => r.status === "pending");
+  const decided = list.filter((r) => r.status !== "pending" && r.decided_by).slice(0, 15);
   return html`
     <section class="admin">
       <div class="plan-col">
-        <h2>Invite someone</h2>
-        <p class="lede">Anyone with an invite link can join using the email they use on the class schedule site.</p>
-        <form class="form" onSubmit=${create}>
-          <label>Who's it for? <input value=${form.note} placeholder="e.g. Sarah" onInput=${(e) => setForm({ ...form, note: e.target.value })} /></label>
-          <div class="row">
-            <label>Uses <input type="number" min="1" max="100" value=${form.max_uses} onInput=${(e) => setForm({ ...form, max_uses: e.target.value })} /></label>
-            <label>Expires after (days) <input type="number" min="0" value=${form.days} onInput=${(e) => setForm({ ...form, days: e.target.value })} /></label>
-          </div>
-          <button class="btn btn-primary">Create invite link</button>
-        </form>
-        ${made && html`
-          <div class="invite-made">
-            <code>${link(made.code)}</code>
-            <button class="btn btn-soft btn-sm" onClick=${() => copy(link(made.code))}><${Icon} name="copy" />Copy</button>
-          </div>`}
-
-        <h2 class="mt">Invite links</h2>
-        ${invites.length === 0 && html`<div class="empty">No invites yet.</div>`}
-        <ul class="list list-compact">
-          ${invites.map((i) => {
-            const dead = i.uses >= i.max_uses || (i.expires_at && new Date(i.expires_at) < new Date());
-            return html`
-              <li key=${i.code} class=${dead ? "is-dead" : ""}>
-                <div class="list-main"><b>${i.note || "Invite"}</b>
-                  <span>${i.uses}/${i.max_uses} used · ${i.expires_at ? `expires ${fDay.format(new Date(i.expires_at))}` : "never expires"}</span></div>
-                <div class="list-status">
-                  ${!dead && html`<button class="icon-btn" onClick=${(e) => { e.stopPropagation(); copy(link(i.code)); }} aria-label="Copy link"><${Icon} name="copy" /></button>`}
-                  <button class="icon-btn" onClick=${() => backend.deleteInvite(i.code).then(reload)} aria-label="Delete invite"><${Icon} name="trash" /></button>
-                </div>
-              </li>`;
-          })}
+        <h2>Waiting for approval</h2>
+        <p class="lede">These people entered their email and were found on the Monon class site. Approving emails them a sign-in link.</p>
+        ${pending.length === 0 && html`<div class="empty">No one is waiting right now.</div>`}
+        <ul class="list">
+          ${pending.map((r) => html`
+            <li key=${r.id} class="request">
+              <div class="avatar">${(r.full_name || r.email)[0].toUpperCase()}</div>
+              <div class="list-main"><b>${r.full_name || "Name not found"}</b><span>${r.email}</span><span class="fine">Asked ${ago(r.created_at)}</span></div>
+              <div class="request-actions">
+                <button class="btn btn-primary btn-sm" disabled=${busyId === r.id} onClick=${() => decide(r, true)}><${Icon} name="check" size=${14} />Approve</button>
+                <button class="btn btn-ghost btn-sm" disabled=${busyId === r.id} onClick=${() => decide(r, false)}>Reject</button>
+              </div>
+            </li>`)}
         </ul>
+        ${decided.length > 0 && html`
+          <h2 class="mt">Recently decided</h2>
+          <ul class="list list-compact">
+            ${decided.map((r) => html`
+              <li key=${r.id}>
+                <div class="list-main"><b>${r.full_name || r.email}</b><span>${r.email}</span></div>
+                <div class="list-status">
+                  <span class="pill ${r.status === "approved" ? "pill-good" : "pill-muted"}">${r.status === "approved" ? "Approved" : "Rejected"}</span>
+                  ${r.status === "rejected" && html`<button class="btn btn-ghost btn-sm" disabled=${busyId === r.id} onClick=${() => decide(r, true)}>Approve anyway</button>`}
+                </div>
+              </li>`)}
+          </ul>`}
       </div>
       <div class="plan-col">
         <h2>Members</h2>
@@ -547,57 +542,109 @@ function AdminView({ backend, toast }) {
             <li key=${m.id}>
               <div class="avatar">${(m.full_name || m.email)[0].toUpperCase()}</div>
               <div class="list-main"><b>${m.full_name || "Not linked yet"}${m.is_admin && html` <span class="pill pill-info">Admin</span>`}</b><span>${m.email}</span></div>
-              <div class="list-status fine">${m.linked_at ? `linked ${ago(m.linked_at)}` : ""}</div>
+              <div class="list-status fine">${m.linked_at ? `active ${ago(m.linked_at)}` : "hasn't signed in yet"}</div>
             </li>`)}
         </ul>
       </div>
     </section>`;
 }
 
-// ---------------------------------------------------------------------------
-// Sign in / join
+const SITE = location.origin + location.pathname;
+function InviteView({ data, toast }) {
+  const [email, setEmail] = useState("");
+  const me = data.profile.full_name?.split(" ")[0] || "A friend";
+  const subject = `${me} invited you to ClassClaim`;
+  const body = `Hi! I've been using ClassClaim to book Monon Community Center fitness classes automatically, the moment booking opens.\n\n` +
+    `To join, go to ${SITE} and enter the same email you use to sign up for Monon classes. Once you're approved you'll get a sign-in link by email.\n\n` +
+    `You can also try the demo while you wait.`;
+  const mailto = (to) => `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  const share = async () => {
+    if (navigator.share) {
+      try { await navigator.share({ title: "ClassClaim", text: body, url: SITE }); } catch { /* closed */ }
+    } else {
+      await navigator.clipboard.writeText(`${body}\n`);
+      toast("Invite message copied. Paste it into a text or chat.", "good");
+    }
+  };
+  return html`
+    <section class="invite">
+      <h2>Invite a friend</h2>
+      <p class="lede">Send them to <b>${SITE.replace(/^https?:\/\//, "").replace(/\/$/, "")}</b>. They enter the email they use for Monon classes, and once approved they get a sign-in link.</p>
+      <form class="form" onSubmit=${(e) => { e.preventDefault(); location.href = mailto(email.trim()); }}>
+        <label>Their email
+          <input type="email" required placeholder="friend@example.com" value=${email} onInput=${(e) => setEmail(e.target.value)} /></label>
+        <button class="btn btn-primary"><${Icon} name="bell" />Send invite email</button>
+        <p class="fine">Opens your email app with the invite ready to send.</p>
+      </form>
+      <div class="or"><span>or</span></div>
+      <button class="btn btn-soft btn-block" onClick=${share}><${Icon} name="copy" />Share by text or chat</button>
+    </section>`;
+}
 
-function AuthScreen({ backend, joinCode }) {
+// ---------------------------------------------------------------------------
+// Welcome: sign in, or ask for access
+
+function AuthScreen({ backend }) {
   const [email, setEmail] = useState("");
   const [state, setState] = useState({ step: "form" });
+  const demoUrl = location.pathname + "?demo";
   const submit = async (e) => {
     e.preventDefault();
     setState({ step: "busy" });
     try {
-      if (joinCode) {
-        const r = await backend.join(joinCode, email.trim());
-        if (r.status === "exists") {
-          await backend.signIn(email.trim());
-          setState({ step: "sent", text: "You already have an account, so we sent you a sign-in link instead." });
-        } else setState({ step: "sent" });
-      } else {
-        await backend.signIn(email.trim());
-        setState({ step: "sent" });
-      }
+      const r = await backend.start(email.trim());
+      setState({ step: r.status, name: r.name });
     } catch (err) {
       setState({ step: "form", error: err.message });
     }
   };
+  const first = state.name ? state.name.split(" ")[0] : "";
+  const demo = html`
+    <a class="btn btn-soft btn-block" href=${demoUrl}><${Icon} name="bolt" />Try the demo</a>
+    <p class="fine center">The demo uses the real class schedule with pretend bookings, so you can see how it works.</p>`;
+  const again = html`<button class="linkish" onClick=${() => setState({ step: "form" })}>Use a different email</button>`;
+
+  let body;
+  if (state.step === "link_sent") {
+    body = html`
+      <div class="auth-icon good"><${Icon} name="check" size=${26} /></div>
+      <h1>Check your email</h1>
+      <p>We sent a sign-in link to <b>${email.trim()}</b>. Open it <strong>on this device</strong>, and this device will stay signed in from then on.</p>
+      <p class="fine">On a phone, if the link opens inside your email app, long-press it and choose to open it in your browser instead.</p>
+      ${again}`;
+  } else if (state.step === "requested" || state.step === "pending") {
+    body = html`
+      <div class="auth-icon good"><${Icon} name="check" size=${26} /></div>
+      <h1>${state.step === "requested" ? `Found you${first ? `, ${first}` : ""}!` : "Still waiting for approval"}</h1>
+      <p>${state.step === "requested"
+        ? html`We found your Monon Community Center account${state.name ? html` (<b>${state.name}</b>)` : ""} and linked it. ClassClaim is invite-only, so your access is now <b>waiting for approval</b>.`
+        : html`Your request for <b>${email.trim()}</b> is waiting for approval.`}</p>
+      <p>Once you're approved, we'll email you a sign-in link.</p>
+      ${demo}
+      ${again}`;
+  } else if (state.step === "rejected") {
+    body = html`
+      <h1>Not approved</h1>
+      <p>Your request to join ClassClaim wasn't approved. If you think that's a mistake, contact the person who told you about it.</p>
+      ${again}`;
+  } else {
+    body = html`
+      <h1>Welcome</h1>
+      <p>ClassClaim books Monon Community Center fitness classes for you, the moment booking opens.</p>
+      <form onSubmit=${submit} class="form">
+        <label>Your Monon class email
+          <input type="email" required autocomplete="email" placeholder="you@example.com" value=${email} onInput=${(e) => setEmail(e.target.value)} /></label>
+        <p class="fine">Use the <b>exact same email</b> you use to sign up for classes at the Monon Center.</p>
+        ${state.error && html`<div class="form-error">${state.error}</div>`}
+        <button class="btn btn-primary btn-block" disabled=${state.step === "busy"}>
+          ${state.step === "busy" ? "Checking…" : "Continue"}</button>
+      </form>`;
+  }
   return html`
     <div class="auth">
       <div class="auth-card">
         <div class="brand brand-lg"><span class="logo">${logo}</span>${CFG.appName || "ClassClaim"}</div>
-        ${state.step === "sent"
-          ? html`<h1>Check your email</h1>
-            <p>${state.text || "We sent you a sign-in link."} Open it <strong>on this device</strong>, and this device will stay signed in from then on.</p>
-            <p class="fine">On a phone, if the link opens inside your email app, long-press it and choose to open it in your browser instead.</p>`
-          : html`
-            <h1>${joinCode ? "You're invited" : "Sign in"}</h1>
-            <p>${joinCode
-              ? html`Use the same email you sign in with on the <a href=${CFG.scheduleUrl} target="_blank" rel="noopener">class schedule</a>. We'll email you a link to finish.`
-              : "We'll email you a sign-in link. You only need it once per device: after that, this device stays signed in."}</p>
-            <form onSubmit=${submit} class="form">
-              <input type="email" required autocomplete="email" placeholder="you@example.com" value=${email} onInput=${(e) => setEmail(e.target.value)} />
-              ${state.error && html`<div class="form-error">${state.error}</div>`}
-              <button class="btn btn-primary btn-block" disabled=${state.step === "busy"}>
-                ${state.step === "busy" ? "One moment…" : joinCode ? "Join" : "Email me a sign-in link"}</button>
-            </form>`}
-        <p class="fine auth-foot">Books classes on ${CFG.scheduleName || "the class schedule"} for you, the moment booking opens.</p>
+        ${body}
       </div>
     </div>`;
 }
@@ -717,22 +764,24 @@ function App({ backend }) {
   };
 
   if (session === undefined) return html`<div class="loading"><div class="spinner"></div></div>`;
-  if (!session) return html`<${AuthScreen} backend=${backend} joinCode=${route.name === "join" ? route.arg : null} />`;
+  if (!session) return html`<${AuthScreen} backend=${backend} />`;
   if (route.name === "join") { location.hash = "#/schedule"; }
   if (error && !data) return html`<div class="loading"><div class="empty">${error}<br /><button class="btn btn-ghost mt" onClick=${reload}>Try again</button></div></div>`;
   if (!data) return html`<div class="loading"><div class="spinner"></div></div>`;
 
-  const tabs = [["schedule", "Schedule"], ["plan", "My classes"], ["changes", "Changes"], ...(data.profile.is_admin ? [["admin", "Invite"]] : [])];
+  const tabs = [["schedule", "Schedule"], ["plan", "My classes"], ["changes", "Changes"], ["invite", "Invite"],
+    ...(data.profile.is_admin ? [["requests", "Requests"]] : [])];
+  const pendingCount = data.pending?.length ?? 0;
   const myCount = data.requests.filter((r) => r.cls && new Date(r.cls.starts_at) > now && ["booked", "waitlisted", "scheduled"].includes(r.status)).length;
   const st = data.status;
   const page = route.name;
 
   return html`
-    ${backend.mode === "demo" && html`<div class="demo-bar">Demo mode: real schedule, pretend bookings. Nothing is sent to the class site.</div>`}
+    ${backend.mode === "demo" && html`<div class="demo-bar">Demo: real schedule, pretend bookings. Nothing is sent to the class site. <a href=${location.pathname}>Exit demo</a></div>`}
     <header class="top">
       <a class="brand" href="#/schedule"><span class="logo">${logo}</span><span>${CFG.appName || "ClassClaim"}</span></a>
       <nav class="tabs">
-        ${tabs.map(([k, label]) => html`<a href=${"#/" + k} class=${page === k ? "on" : ""}>${label}${k === "plan" && myCount > 0 && html`<span class="count">${myCount}</span>`}</a>`)}
+        ${tabs.map(([k, label]) => html`<a href=${"#/" + k} class=${page === k ? "on" : ""}>${label}${k === "plan" && myCount > 0 && html`<span class="count">${myCount}</span>`}${k === "requests" && pendingCount > 0 && html`<span class="count count-alert">${pendingCount}</span>`}</a>`)}
       </nav>
       <div class="top-right">
         <span class="sync ${st?.last_sync_ok === false ? "bad" : ""}" title=${st?.last_sync_error || ""}>
@@ -763,7 +812,8 @@ function App({ backend }) {
       </div>`}
       ${page === "plan" ? html`<${PlanView} data=${data} now=${now} onOpen=${setOpenSlot} actions=${actions} busy=${busy} />`
         : page === "changes" ? html`<${ChangesView} data=${data} onOpen=${setOpenSlot} />`
-        : page === "admin" && data.profile.is_admin ? html`<${AdminView} backend=${backend} toast=${toast} />`
+        : page === "requests" && data.profile.is_admin ? html`<${RequestsView} backend=${backend} toast=${toast} onChange=${reload} />`
+        : page === "invite" ? html`<${InviteView} data=${data} toast=${toast} />`
         : html`<${ScheduleView} data=${data} now=${now} onOpen=${setOpenSlot} filters=${filters} setFilters=${setFilters} />`}
     </main>
 

@@ -371,7 +371,10 @@ main { max-width: 1480px; margin: 0 auto; padding: 22px 24px 60px; }
   /* The top bar scrolls away on phones so the pinned day bar gets the space */
   .top { position: static; padding: 0 14px; gap: 10px; height: auto; min-height: 56px; flex-wrap: wrap; }
   .tabs { order: 3; width: 100%; overflow-x: auto; padding-bottom: 8px; }
-  .tabs a { font-size: 15px; }
+  .tabs { gap: 2px; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs { justify-content: space-between; }
+  .tabs a { font-size: 14px; white-space: nowrap; padding: 7px 6px; flex: none; gap: 4px; }
   .sync { display: none; }
   main { padding: 14px 14px 60px; }
   .toolbar { gap: 10px; margin-bottom: 10px; }
@@ -387,3 +390,23 @@ main { max-width: 1480px; margin: 0 auto; padding: 22px 24px 60px; }
   .list-when { width: 74px; }
   .panel { padding: 22px 18px 40px; }
 }
+
+/* Welcome, requests, invites */
+.auth-card .form label { color: var(--text); font-size: 13.5px; }
+.auth-card .form .fine { margin: -4px 0 0; }
+.auth-card .btn-soft { margin-top: 4px; }
+.auth-icon { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; margin-bottom: 16px; }
+.auth-icon.good { background: var(--good-soft); color: var(--good); }
+.center { text-align: center; }
+.auth-card p.fine.center { margin: 8px 0 0; }
+.linkish { display: block; margin: 18px auto 0; border: 0; background: none; color: var(--accent); font-weight: 600; cursor: pointer; }
+.count-alert { background: var(--bad); }
+.request { cursor: default; flex-wrap: wrap; }
+.request:hover { background: none; }
+.request-actions { display: flex; gap: 8px; margin-left: auto; }
+.invite { max-width: 520px; }
+.invite .form { margin-top: 6px; }
+.invite .form .fine { margin: 0; }
+.or { display: flex; align-items: center; gap: 12px; margin: 22px 0; color: var(--text-3); font-size: 12px; }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.demo-bar a { color: inherit; text-decoration: underline; margin-left: 6px; }

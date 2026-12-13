@@ -545,49 +545,71 @@ async function cancelClass(me: Profile, slotId: number) {
 }
 
 // ---------------------------------------------------------------------------
-// Invites
+// Joining: anyone registered on the class site can ask for access; the admin approves.
 
-async function join(code: unknown, email: unknown, redirectTo: unknown) {
-  if (typeof code !== "string" || !code) throw new HttpError(400, "This invite link is missing its code.");
+const redirectFor = (r: unknown) => (typeof r === "string" && /^https?:\/\//.test(r) ? r : APP_URL || undefined);
+
+// Emails a one-time sign-in link (through the project's own email settings).
+async function sendLink(addr: string, redirectTo?: string) {
+  const temp = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { error } = await temp.auth.signInWithOtp({ email: addr, options: { shouldCreateUser: false, emailRedirectTo: redirectTo } });
+  if (error) {
+    throw new HttpError(/rate limit/i.test(error.message) ? 429 : 500,
+      /rate limit/i.test(error.message) ? "Too many sign-in emails just now. Please try again in a few minutes." : error.message);
+  }
+}
+
+async function createAccount(addr: string, fullName: string | null) {
+  const { error } = await db.auth.admin.createUser({ email: addr, email_confirm: true });
+  if (error && !/already/i.test(error.message)) throw new HttpError(500, error.message);
+  if (fullName) await db.from("profiles").update({ full_name: fullName }).eq("email", addr).is("full_name", null);
+}
+
+// The welcome screen: what should happen for this email?
+async function start(email: unknown, redirectTo: unknown) {
   if (!isEmail(email)) throw new HttpError(400, "Please enter a valid email address.");
   const addr = email.trim().toLowerCase();
 
-  const { data: invite } = await db.from("invites").select("*").eq("code", code).maybeSingle();
-  if (!invite || invite.uses >= invite.max_uses || (invite.expires_at && new Date(invite.expires_at) < new Date())) {
-    throw new HttpError(403, "This invite link is no longer valid. Ask for a new one.");
+  const { data: profile } = await db.from("profiles").select("id").eq("email", addr).maybeSingle();
+  if (profile) {
+    await sendLink(addr, redirectFor(redirectTo));
+    return { status: "link_sent" };
   }
-  const { data: already } = await db.from("profiles").select("id").eq("email", addr).maybeSingle();
-  if (already) return { status: "exists" };
 
-  // Make sure SuperSaaS knows this email before inviting it.
+  const { data: request } = await db.from("access_requests").select("*").eq("email", addr).maybeSingle();
+  if (request?.status === "pending") return { status: "pending", name: request.full_name };
+  if (request?.status === "rejected") return { status: "rejected" };
+  if (request?.status === "approved") {
+    await createAccount(addr, request.full_name);
+    await sendLink(addr, redirectFor(redirectTo));
+    return { status: "link_sent" };
+  }
+
+  // New here: the email must belong to an account on the class site.
+  let fullName: string | null = null;
   try {
-    await new SuperSaaS(addr).login();
+    fullName = (await new SuperSaaS(addr).login()).fullName ?? null;
   } catch {
-    throw new HttpError(400, "SuperSaaS doesn't recognize that email. Sign up on the class schedule site first, then try again.");
+    throw new HttpError(404, "We couldn't find a Monon class account for that email. Use the exact email you use to sign up for classes.");
   }
-
-  const { data: ok } = await db.rpc("consume_invite", { invite_code: code });
-  if (!ok) throw new HttpError(403, "This invite link is no longer valid. Ask for a new one.");
-  const { error } = await db.auth.admin.inviteUserByEmail(addr, {
-    redirectTo: typeof redirectTo === "string" && redirectTo.startsWith("http") ? redirectTo : APP_URL || undefined,
-  });
-  if (error) {
-    if (/already/i.test(error.message)) return { status: "exists" };
-    throw new HttpError(500, error.message);
-  }
-  return { status: "invited" };
+  const { error } = await db.from("access_requests").insert({ email: addr, full_name: fullName });
+  if (error && !/duplicate/i.test(error.message)) throw new HttpError(500, error.message);
+  return { status: "requested", name: fullName };
 }
 
-async function createInvite(me: Profile & { is_admin: boolean }, body: Record<string, unknown>) {
-  if (!me.is_admin) throw new HttpError(403, "Only admins can create invites.");
-  const maxUses = Math.min(Math.max(Number(body.max_uses) || 1, 1), 100);
-  const days = Number(body.days) || 0;
-  const { data, error } = await db.from("invites").insert({
-    created_by: me.id, note: typeof body.note === "string" ? body.note.slice(0, 120) : null, max_uses: maxUses,
-    expires_at: days > 0 ? new Date(Date.now() + days * 86400_000).toISOString() : null,
-  }).select().single();
-  if (error) throw error;
-  return data;
+async function decide(me: Profile & { is_admin: boolean }, id: unknown, approve: boolean, redirectTo: unknown) {
+  if (!me.is_admin) throw new HttpError(403, "Only the admin can approve requests.");
+  const { data: request } = await db.from("access_requests").select("*").eq("id", String(id)).maybeSingle();
+  if (!request) throw new HttpError(404, "That request no longer exists.");
+  if (approve) {
+    await createAccount(request.email, request.full_name);
+    await sendLink(request.email, redirectFor(redirectTo));
+  }
+  const { error } = await db.from("access_requests")
+    .update({ status: approve ? "approved" : "rejected", decided_at: new Date().toISOString(), decided_by: me.id })
+    .eq("id", request.id);
+  if (error) throw new HttpError(500, error.message);
+  return { status: approve ? "approved" : "rejected" };
 }
 
 // ---------------------------------------------------------------------------
@@ -610,7 +632,7 @@ Deno.serve(async (req) => {
       }
       return json(await sync());
     }
-    if (action === "join") return json(await join(body.code, body.email, body.redirect_to));
+    if (action === "start") return json(await start(body.email, body.redirect_to));
 
     const me = await currentUser(req);
     switch (action) {
@@ -621,8 +643,8 @@ Deno.serve(async (req) => {
         return json(await requestClass(me, Number(body.slot_id), body.join_waitlist !== false));
       case "cancel":
         return json(await cancelClass(me, Number(body.slot_id)));
-      case "invite":
-        return json(await createInvite(me, body));
+      case "decide":
+        return json(await decide(me, body.id, body.approve === true, body.redirect_to));
       default:
         throw new HttpError(400, "Unknown action");
     }

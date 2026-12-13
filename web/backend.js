@@ -47,25 +47,15 @@ export async function createBackend(cfg) {
     onAuthChange(cb) {
       sb.auth.onAuthStateChange((_event, session) => cb(session));
     },
-    async signIn(email) {
-      const { error } = await sb.auth.signInWithOtp({
-        email,
-        options: { shouldCreateUser: false, emailRedirectTo: appUrl },
-      });
-      if (error) {
-        throw new Error(/signup|not found|not allowed/i.test(error.message)
-          ? "There's no account for that email yet. You'll need an invite link."
-          : error.message);
-      }
-    },
-    join: (code, email) => call("join", { code, email, redirect_to: appUrl }),
+    // Welcome screen: sends a sign-in link if approved, otherwise files or reports an access request.
+    start: (email) => call("start", { email, redirect_to: appUrl }),
     signOut: () => sb.auth.signOut(),
 
     async load() {
       const { data: { user } } = await sb.auth.getUser();
       const since = new Date(Date.now() - 8 * 86400e3).toISOString();
       const changesSince = new Date(Date.now() - 30 * 86400e3).toISOString();
-      const [profile, classes, requests, rules, changes, status] = await Promise.all([
+      const [profile, classes, requests, rules, changes, status, pending] = await Promise.all([
         q(sb.from("profiles").select("*").eq("id", user.id).single()),
         fetchAll(() => sb.from("classes").select("*").gte("starts_at", since).order("starts_at").order("slot_id")),
         fetchAll(() => sb.from("requests").select("*").eq("user_id", user.id).order("created_at")),
@@ -73,8 +63,10 @@ export async function createBackend(cfg) {
         q(sb.from("class_changes").select("*").gte("detected_at", changesSince)
           .order("detected_at", { ascending: false }).limit(300)),
         q(sb.from("site_status").select("*").maybeSingle()),
+        // Only the admin can see these; for everyone else this is empty.
+        q(sb.from("access_requests").select("id").eq("status", "pending")),
       ]);
-      return { profile, classes, requests, rules, changes, status };
+      return { profile, classes, requests, rules, changes, status, pending };
     },
 
     link: () => call("link"),
@@ -85,9 +77,8 @@ export async function createBackend(cfg) {
     updateRule: (id, patch) => q(sb.from("rules").update(patch).eq("id", id)),
     deleteRule: (id) => q(sb.from("rules").delete().eq("id", id)),
     setNotify: (id, value) => q(sb.from("profiles").update({ notify_email: value }).eq("id", id)),
-    listInvites: () => q(sb.from("invites").select("*").order("created_at", { ascending: false })),
-    createInvite: (opts) => call("invite", opts),
-    deleteInvite: (code) => q(sb.from("invites").delete().eq("code", code)),
+    listAccessRequests: () => q(sb.from("access_requests").select("*").order("created_at", { ascending: false }).limit(100)),
+    decideRequest: (id, approve) => call("decide", { id, approve, redirect_to: appUrl }),
     listMembers: () => q(sb.from("profiles").select("*").order("created_at")),
   };
 }
@@ -101,7 +92,7 @@ function createDemoBackend() {
   let data = null;
   let authCb = () => {};
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
-  const save = () => localStorage.setItem(KEY, JSON.stringify({ requests: data.requests, rules: data.rules, invites: data.invites }));
+  const save = () => localStorage.setItem(KEY, JSON.stringify({ requests: data.requests, rules: data.rules }));
   const now = () => new Date();
 
   const shiftDate = (ymd, days) => {
@@ -128,10 +119,13 @@ function createDemoBackend() {
     const sample = (i) => upcoming[Math.min(i, upcoming.length - 1)];
     data = {
       classes,
-      profile: { id: "demo", email: "you@example.com", full_name: "Demo Member", is_admin: true, notify_email: true, linked_at: now().toISOString() },
+      profile: { id: "demo", email: "you@example.com", full_name: "Demo Member", is_admin: false, notify_email: true, linked_at: now().toISOString() },
       requests: saved?.requests ?? [],
       rules: saved?.rules ?? [],
-      invites: saved?.invites ?? [],
+      access: [
+        { id: "a1", email: "sam@example.com", full_name: "Sam Rivera", status: "pending", created_at: new Date(Date.now() - 2 * 3600e3).toISOString() },
+        { id: "a2", email: "jo@example.com", full_name: "Jo Kim", status: "pending", created_at: new Date(Date.now() - 27 * 3600e3).toISOString() },
+      ],
       status: { last_sync_at: demo.generated_at, last_sync_ok: true, lead_hours: demo.lead_hours, class_count: classes.length },
       changes: upcoming.length > 40 ? [
         { id: 1, slot_id: sample(12).slot_id, class_name: sample(12).name, starts_at: sample(12).starts_at, kind: "instructor", old_value: "Sam", new_value: sample(12).instructor, detected_at: new Date(Date.now() - 3 * 3600e3).toISOString(), sample: true },
@@ -173,8 +167,7 @@ function createDemoBackend() {
     mode: "demo",
     async getSession() { return { demo: true }; },
     onAuthChange(cb) { authCb = cb; },
-    async signIn() {},
-    async join() { return { status: "invited" }; },
+    async start() { return { status: "link_sent" }; },
     async signOut() { localStorage.removeItem(KEY); data = null; authCb({ demo: true }); },
     async load() {
       await ensure();
@@ -184,7 +177,8 @@ function createDemoBackend() {
         if (c && new Date(c.opens_at) <= now() && new Date(c.starts_at) > now()) bookNow(r, c);
       }
       save();
-      return clone({ profile: data.profile, classes: data.classes, requests: data.requests, rules: data.rules, changes: data.changes, status: data.status });
+      return clone({ profile: data.profile, classes: data.classes, requests: data.requests, rules: data.rules, changes: data.changes, status: data.status,
+        pending: data.access.filter((r) => r.status === "pending") });
     },
     async link() { return { full_name: data.profile.full_name, mine: [] }; },
     async requestClass(slot_id, join_waitlist) {
@@ -235,17 +229,12 @@ function createDemoBackend() {
       save();
     },
     async setNotify(_id, value) { data.profile.notify_email = value; },
-    async listInvites() { return clone(data.invites); },
-    async createInvite(opts) {
-      const inv = {
-        code: uid().replace(/-/g, ""), note: opts.note || null, max_uses: Number(opts.max_uses) || 1, uses: 0,
-        expires_at: opts.days ? new Date(Date.now() + opts.days * 86400e3).toISOString() : null, created_at: now().toISOString(),
-      };
-      data.invites.unshift(inv);
-      save();
-      return inv;
+    async listAccessRequests() { return clone(data.access); },
+    async decideRequest(id, approve) {
+      const r = data.access.find((r) => r.id === id);
+      Object.assign(r, { status: approve ? "approved" : "rejected", decided_at: now().toISOString(), decided_by: "demo" });
+      return { status: r.status };
     },
-    async deleteInvite(code) { data.invites = data.invites.filter((i) => i.code !== code); save(); },
     async listMembers() { return [clone(data.profile)]; },
   };
 }
