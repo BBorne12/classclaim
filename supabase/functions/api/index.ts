@@ -391,6 +391,9 @@ async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string
     : `${ch.class_name} on ${fmtWhen(ch.starts_at)}: ${ch.kind} changed from ${ch.old_value ?? "—"} to ${ch.new_value ?? "—"}.`);
   const first = p.full_name?.split(" ")[0];
   const html = `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;padding:8px 4px;color:#16181d">
+    <table role="presentation" style="border-collapse:collapse;margin:0 0 14px"><tr>
+      <td style="padding:0 10px 0 0;vertical-align:middle"><a href="${APP_URL}"><img src="${APP_URL.replace(/\/?$/, "/")}icons/icon-192.png" width="36" height="36" alt="ClassClaim" style="display:block;border:0;border-radius:8px" /></a></td>
+      <td style="vertical-align:middle;font-size:18px;font-weight:700;color:#16181d">ClassClaim</td></tr></table>
     <p style="font-size:15px">${first ? `Hi ${esc(first)},` : "Hi,"} here's what you have tomorrow, <b>${esc(day)}</b>.</p>
     ${rows.length ? `<table style="width:100%;border-collapse:collapse">${rows.join("")}</table>` : `<p style="color:#4a4f59">Nothing on your schedule for tomorrow.</p>`}
     ${changeText.length ? `<p style="margin-top:18px;font-weight:700">Changes to your classes</p><ul style="color:#4a4f59;padding-left:18px">${changeText.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
