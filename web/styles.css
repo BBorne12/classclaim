@@ -434,3 +434,9 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
   button.sync { display: inline-flex; padding: 6px; }
   button.sync span, button.sync i { display: none; }
 }
+
+/* Install-as-app instructions */
+.install-steps { list-style: none; padding: 0; margin: 14px 0 16px; display: grid; gap: 10px; text-align: left; }
+.install-steps li { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.4; }
+.step-icon { flex: none; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent); }

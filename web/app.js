@@ -106,8 +106,69 @@ const ICONS = {
   close: "M6 6l12 12M18 6L6 18",
   sun: "M12 17a5 5 0 100-10 5 5 0 000 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4",
   moon: "M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z",
+  download: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14",
+  share: "M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2",
+  plus: "M12 5v14M5 12h14",
+  dots: "M12 5.5h.01M12 12h.01M12 18.5h.01",
   heart: "M12 20.5s-7.5-4.6-9.3-9.4C1.4 7.6 3.6 4 7.2 4c2 0 3.6 1.1 4.8 2.8C13.2 5.1 14.8 4 16.8 4c3.6 0 5.8 3.6 4.5 7.1-1.8 4.8-9.3 9.4-9.3 9.4z",
 };
+
+// ---------------------------------------------------------------------------
+// Install as an app. Chrome/Edge hand us an install prompt (caught early in index.html);
+// iPhones and other browsers get short instructions instead.
+
+const installState = { evt: window.__installEvt || null, subs: new Set() };
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installState.evt = e; installState.subs.forEach((f) => f()); });
+addEventListener("appinstalled", () => { installState.evt = null; installState.subs.forEach((f) => f()); });
+const isInstalled = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isAndroid = () => /android/i.test(navigator.userAgent);
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+
+function useInstall() {
+  const [, bump] = useState(0);
+  useEffect(() => { const f = () => bump((n) => n + 1); installState.subs.add(f); return () => installState.subs.delete(f); }, []);
+  return {
+    // iPhone home-screen apps don't share Safari's sign-in, and email links always open in Safari,
+    // so installing there would leave people signed out. Hidden on iPhone until sign-in by code exists.
+    hidden: isInstalled() || isIOS(),
+    async install(showHelp) {
+      const e = installState.evt;
+      if (!e) return showHelp();
+      installState.evt = null;
+      e.prompt();
+      await e.userChoice.catch(() => null);
+    },
+  };
+}
+
+function InstallDialog({ onClose }) {
+  const step = (icon, text) => html`<li><span class="step-icon"><${Icon} name=${icon} size=${16} /></span><span>${text}</span></li>`;
+  const ios = isIOS(), android = isAndroid();
+  return html`
+    <div class="scrim" onClick=${onClose}></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="install-title">
+      <button class="icon-btn dialog-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
+      <div class="auth-icon">${logo}</div>
+      <h2 id="install-title">Install ClassClaim</h2>
+      <p>Put ClassClaim on your home screen. It opens full screen like a regular app, and you stay signed in.</p>
+      <ol class="install-steps">
+        ${ios ? html`
+          ${step("share", html`Tap the <b>Share</b> button (the square with an arrow) in Safari's toolbar.`)}
+          ${step("plus", html`Scroll down and tap <b>Add to Home Screen</b>.`)}
+          ${step("check", html`Tap <b>Add</b>.`)}`
+        : android ? html`
+          ${step("dots", html`Tap the <b>⋮</b> menu in the top corner of Chrome.`)}
+          ${step("download", html`Tap <b>Add to Home screen</b> (or <b>Install app</b>).`)}
+          ${step("check", html`Tap <b>Install</b>.`)}`
+        : html`
+          ${step("download", html`In Chrome or Edge, click the <b>install</b> icon at the right end of the address bar.`)}
+          ${step("dots", html`Or open the browser's <b>⋮</b> menu and choose <b>Install ClassClaim</b> (in Chrome: <b>Cast, save and share</b> → <b>Install page as app</b>).`)}`}
+      </ol>
+      ${ios && html`<p class="fine">On iPhone, use Safari for this step.</p>`}
+      <button class="btn btn-primary btn-block" onClick=${onClose}>Got it</button>
+    </div>`;
+}
 
 const DISCLAIMER = "ClassClaim isn't affiliated with the Monon Community Center. It works with their booking site as it is today, so it could stop working if they make changes. Always check the official schedule for anything important.";
 
@@ -748,6 +809,8 @@ function App({ backend }) {
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState(false);
   const [support, setSupport] = useState(false);
+  const [installHelp, setInstallHelp] = useState(false);
+  const installer = useInstall();
   const [syncing, setSyncing] = useState(false);
   // Refresh the class schedule and this member's own bookings from the class site.
   const syncNow = async () => {
@@ -887,6 +950,7 @@ function App({ backend }) {
                 onChange=${(e) => run(() => backend.setDailyEmail(data.profile.id, e.target.checked), e.target.checked ? "You'll get tomorrow's classes each evening." : "Evening emails turned off.")} /><span></span></span></label>`}
             ${CFG.emailNotices && data.profile.is_admin && backend.mode !== "demo" && html`<button class="menu-item" onClick=${() => { setMenu(false); run(() => backend.sendTestDigest(), (r) => `Test summary sent to ${r.to}.`); }}>
               <${Icon} name="bell" />Send me a test summary</button>`}
+            ${!installer.hidden && html`<button class="menu-item" onClick=${() => { setMenu(false); installer.install(() => setInstallHelp(true)); }}><${Icon} name="download" />Install as an app</button>`}
             <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
             ${CFG.venmoUser && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
             <button class="menu-item" onClick=${() => backend.signOut()}><${Icon} name="close" />${backend.mode === "demo" ? "Reset demo" : "Sign out"}</button>
@@ -910,6 +974,7 @@ function App({ backend }) {
     ${openSlot && html`<${ClassPanel} c=${data.classBySlot.get(openSlot)} data=${data} now=${now} busy=${busy}
         actions=${actions} onClose=${() => setOpenSlot(null)} />`}
     ${support && html`<${SupportDialog} onClose=${() => setSupport(false)} />`}
+    ${installHelp && html`<${InstallDialog} onClose=${() => setInstallHelp(false)} />`}
     <${Toasts} toasts=${toasts} />`;
 }
 
