@@ -9,6 +9,8 @@ window.CLASSCLAIM_CONFIG = {
   // Venmo username (without the @) for the optional "Support ClassClaim" item in the account menu.
   // Leave empty to hide it.
   venmoUser: "Benjamin-Borne-6",
+  // Evening summary email (sent through Resend from hello@classclaim.cc).
+  emailNotices: true,
   // Color groups used by the schedule (the number SuperSaaS gives each class).
   formats: {
     1: { label: "Cardio", color: "#e5484d" },
