@@ -573,7 +573,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
       <div class="plan-col">
         <h2>Weekly auto-book</h2>
         <p class="lede">These classes are booked for you every week the moment booking opens.${!(data.profile.is_admin || data.profile.trusted) && data.rules.length > 0
-          ? ` Using ${data.rules.filter((r) => r.active).length} of ${CFG.weeklyLimit || 6}.` : ""}</p>
+          ? ((n, lim) => n > lim ? ` You have ${n}; the limit is ${lim}, so new ones can't be added until you're under it.` : ` Using ${n} of ${lim}.`)(data.rules.filter((r) => r.active).length, CFG.weeklyLimit || 6) : ""}</p>
         ${(() => {
           const ck = checkinState(data, now);
           if (!ck) return null;
