@@ -102,6 +102,7 @@ const ICONS = {
   copy: "M9 9h10v10H9zM5 15V5h10",
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
   bell: "M6 16V11a6 6 0 0112 0v5l2 2H4l2-2zM10 20a2 2 0 004 0",
+  mail: "M3.5 6h17v12h-17zM4 6.5l8 6 8-6",
   alert: "M12 9v4M12 17h.01M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z",
   close: "M6 6l12 12M18 6L6 18",
   sun: "M12 17a5 5 0 100-10 5 5 0 000 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4",
@@ -136,6 +137,59 @@ function useInstall() {
       installState.evt = null;
       e.prompt();
       await e.userChoice.catch(() => null);
+    },
+  };
+}
+
+// Push notifications. Phones need the app on the home screen first on iPhone; Android and
+// desktop browsers can turn them on straight away.
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const deviceName = () => {
+  const ua = navigator.userAgent;
+  return isIOS() ? (/ipad/i.test(ua) || !/iphone/i.test(ua) ? "iPad" : "iPhone") : isAndroid() ? "Android"
+    : /mac/i.test(ua) ? "Mac" : /windows/i.test(ua) ? "Windows" : "Browser";
+};
+const keyBytes = (b64) => Uint8Array.from(atob(b64.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+
+function usePush(backend) {
+  const demo = backend.mode === "demo";
+  // checking | on | off | denied | needs-install | unsupported
+  const [state, setState] = useState("checking");
+  useEffect(() => {
+    if (demo) return setState(localStorage.getItem("classclaim-demo-push") ? "on" : "off");
+    if (isIOS() && !isInstalled()) return setState("needs-install");
+    if (!pushSupported()) return setState("unsupported");
+    navigator.serviceWorker.ready.then((reg) => reg.pushManager.getSubscription()).then((sub) => {
+      if (sub && Notification.permission === "granted") {
+        setState("on");
+        backend.pushSubscribe(sub.toJSON(), deviceName(), true).catch(() => {}); // keep the server's copy current
+      } else setState(Notification.permission === "denied" ? "denied" : "off");
+    }).catch(() => setState("unsupported"));
+  }, []);
+  return {
+    state,
+    async enable() {
+      if (demo) { localStorage.setItem("classclaim-demo-push", "1"); setState("on"); return; }
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        setState(perm === "denied" ? "denied" : "off");
+        throw new Error(perm === "denied" ? "Notifications are blocked for ClassClaim. Allow them in your phone or browser settings, then try again." : "Notifications weren't turned on.");
+      }
+      const reg = await navigator.serviceWorker.ready;
+      const { key } = await backend.pushKey();
+      let sub = await reg.pushManager.getSubscription();
+      if (sub && sub.options?.applicationServerKey && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") !== key) {
+        await sub.unsubscribe(); sub = null; // made for an older key
+      }
+      sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+      await backend.pushSubscribe(sub.toJSON(), deviceName());
+      setState("on");
+    },
+    async disable() {
+      if (demo) { localStorage.removeItem("classclaim-demo-push"); setState("off"); return; }
+      const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+      if (sub) { await backend.pushUnsubscribe(sub.endpoint).catch(() => {}); await sub.unsubscribe(); }
+      setState("off");
     },
   };
 }
@@ -573,6 +627,12 @@ function AdminSettings({ backend, settings, run, busy }) {
           <label class="switch"><input type="checkbox" checked=${!!settings?.show_support} disabled=${busy}
             onChange=${(e) => run(() => backend.setShowSupport(e.target.checked), e.target.checked ? "Support item is now showing." : "Support item hidden.")} /><span></span></label>
         </li>
+        <li>
+          <div class="list-main"><b>Test notification</b><span>Sends a sample 30-minute reminder for your next class to each device you turned notifications on for.</span></div>
+          <div class="request-actions">
+            <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.pushTest(), (r) => r.sample ? `Sample reminder for ${r.sample} sent.` : "Test notification sent.")}>Send</button>
+          </div>
+        </li>
         ${CFG.emailNotices && html`<li>
           <div class="list-main"><b>Test emails</b><span>Send yourself today's morning or tomorrow's evening summary now.</span></div>
           <div class="request-actions">
@@ -852,6 +912,7 @@ function App({ backend }) {
   const [support, setSupport] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
   const installer = useInstall();
+  const push = usePush(backend);
   const [syncing, setSyncing] = useState(false);
   // Refresh the class schedule and this member's own bookings from the class site.
   const syncNow = async () => {
@@ -990,7 +1051,11 @@ function App({ backend }) {
           <div class="scrim clear" onClick=${() => setMenu(false)}></div>
           <div class="menu">
             <div class="menu-head"><b>${data.profile.full_name || "Not linked yet"}</b><span>${data.profile.email}</span></div>
-            ${CFG.emailNotices && html`<label class="menu-item"><${Icon} name="bell" />Evening email summary
+            ${push.state === "needs-install" ? html`<button class="menu-item" onClick=${() => { setMenu(false); setInstallHelp(true); toast("On iPhone, add ClassClaim to your Home Screen first, then turn on notifications from the app.", "info"); }}><${Icon} name="bell" />Notifications<span class="menu-hint">Install first</span></button>`
+              : ["on", "off", "denied"].includes(push.state) && html`<label class="menu-item"><${Icon} name="bell" />Notifications
+              <span class="switch sm"><input type="checkbox" checked=${push.state === "on"} disabled=${busy}
+                onChange=${(e) => run(() => (e.target.checked ? push.enable() : push.disable()), e.target.checked ? "Notifications are on for this device." : "Notifications turned off for this device.")} /><span></span></span></label>`}
+            ${CFG.emailNotices && html`<label class="menu-item"><${Icon} name="mail" />Evening email summary
               <span class="switch sm"><input type="checkbox" checked=${data.profile.daily_email}
                 onChange=${(e) => run(() => backend.setDailyEmail(data.profile.id, e.target.checked), e.target.checked ? "You'll get tomorrow's classes each evening." : "Evening emails turned off.")} /><span></span></span></label>`}
             ${CFG.emailNotices && html`<label class="menu-item"><${Icon} name="sun" />Morning email summary

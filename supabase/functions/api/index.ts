@@ -1,7 +1,7 @@
 // ClassClaim API — one Supabase Edge Function that does everything server-side:
 //   cron jobs:   sync (refresh class list), run (book classes as their window opens)
 //   public:      join (redeem an invite link)
-//   signed-in:   link, refresh, request, cancel
+//   signed-in:   link, refresh, request, cancel, push_subscribe/unsubscribe
 //   admin:       invite
 //
 // Deploy with `supabase functions deploy api --no-verify-jwt` (auth is checked in here),
@@ -444,6 +444,157 @@ async function digestTest(me: Profile & { is_admin: boolean; daily_email: boolea
 }
 
 // ---------------------------------------------------------------------------
+// Push notifications (Web Push). The signing keys are made here on first use and kept in
+// the private push_keys table, so there is nothing to configure by hand.
+
+type PushMsg = { title: string; body: string; url?: string; tag?: string; actions?: { action: string; title: string; url?: string }[] };
+const concat = (...parts: Uint8Array[]) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let i = 0; for (const p of parts) { out.set(p, i); i += p.length; }
+  return out;
+};
+let vapid: Promise<{ publicKey: string; key: CryptoKey }> | null = null;
+function getVapid() {
+  return vapid ??= (async () => {
+    let { data } = await db.from("push_keys").select("public_key,private_jwk").eq("id", 1).maybeSingle();
+    if (!data) {
+      const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]) as CryptoKeyPair;
+      const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+      const pub = b64url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)));
+      await db.from("push_keys").insert({ id: 1, public_key: pub, private_jwk: jwk }); // a race loses here and re-reads
+      ({ data } = await db.from("push_keys").select("public_key,private_jwk").eq("id", 1).single());
+    }
+    const key = await crypto.subtle.importKey("jwk", data!.private_jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+    return { publicKey: data!.public_key as string, key };
+  })().catch((e) => { vapid = null; throw e; });
+}
+
+const hkdf = async (salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, bytes: number) =>
+  new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info },
+    await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]), bytes * 8));
+
+// Encrypts a message for one device (RFC 8291, aes128gcm). `local` and `salt` are only passed in tests.
+async function encryptPush(p256dh: string, auth: string, payload: Uint8Array, local?: CryptoKeyPair, salt?: Uint8Array) {
+  const uaPublic = unb64url(p256dh);
+  local ??= await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]) as CryptoKeyPair;
+  salt ??= crypto.getRandomValues(new Uint8Array(16));
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", local.publicKey));
+  const theirs = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: theirs }, local.privateKey, 256));
+  const ikm = await hkdf(unb64url(auth), shared, concat(enc.encode("WebPush: info\0"), uaPublic, asPublic), 32);
+  const cek = await hkdf(salt, ikm, enc.encode("Content-Encoding: aes128gcm\0"), 16);
+  const nonce = await hkdf(salt, ikm, enc.encode("Content-Encoding: nonce\0"), 12);
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce },
+    await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]), concat(payload, new Uint8Array([2]))));
+  const header = new Uint8Array(21); header.set(salt); new DataView(header.buffer).setUint32(16, 4096); header[20] = asPublic.length;
+  return concat(header, asPublic, sealed);
+}
+
+// Posts one message to one device's push service, signed with our VAPID key.
+async function pushOne(sub: { endpoint: string; p256dh: string; auth: string }, msg: PushMsg) {
+  const { publicKey, key } = await getVapid();
+  const body = await encryptPush(sub.p256dh, sub.auth, enc.encode(JSON.stringify(msg)));
+
+  const jwtHead = b64url(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const jwtBody = b64url(enc.encode(JSON.stringify({ aud: new URL(sub.endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: APP_URL.replace(/\/$/, "") })));
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(`${jwtHead}.${jwtBody}`)));
+  return await fetch(sub.endpoint, {
+    method: "POST",
+    headers: {
+      authorization: `vapid t=${jwtHead}.${jwtBody}.${b64url(sig)}, k=${publicKey}`,
+      "content-encoding": "aes128gcm", "content-type": "application/octet-stream", ttl: "3600", urgency: "high",
+    },
+    body,
+  });
+}
+
+// Sends to every device a person turned notifications on for; forgets devices that are gone.
+async function pushTo(userId: string, msg: PushMsg) {
+  const { data: subs } = await db.from("push_subscriptions").select("endpoint,p256dh,auth").eq("user_id", userId);
+  let sent = 0;
+  for (const s of subs ?? []) {
+    try {
+      const res = await pushOne(s, msg);
+      await res.body?.cancel();
+      if (res.status === 404 || res.status === 410) await db.from("push_subscriptions").delete().eq("endpoint", s.endpoint);
+      else if (res.ok) { sent++; await db.from("push_subscriptions").update({ last_ok_at: new Date().toISOString() }).eq("endpoint", s.endpoint); }
+      else console.error("push refused", res.status, new URL(s.endpoint).host);
+    } catch (e) {
+      console.error("push failed", e);
+    }
+  }
+  return sent;
+}
+
+async function pushSubscribe(me: Profile, sub: unknown, device: unknown, quiet = false) {
+  const s = sub as { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
+  if (typeof s?.endpoint !== "string" || !/^https:\/\//.test(s.endpoint) || !s.keys?.p256dh || !s.keys?.auth) {
+    throw new HttpError(400, "This device didn't give a usable notification address.");
+  }
+  const { error } = await db.from("push_subscriptions").upsert({
+    endpoint: s.endpoint, user_id: me.id, p256dh: s.keys.p256dh, auth: s.keys.auth,
+    device: typeof device === "string" ? device.slice(0, 80) : null,
+  }, { onConflict: "endpoint" });
+  if (error) throw new HttpError(500, error.message);
+  if (quiet) return { ok: true }; // the app re-checks in on each visit; only greet when switched on
+  const sent = await pushTo(me.id, { title: "Notifications are on", body: "ClassClaim will let you know when classes are booked, and 30 minutes before each class.", tag: "welcome" });
+  return { ok: true, sent };
+}
+
+async function pushUnsubscribe(me: Profile, endpoint: unknown) {
+  if (typeof endpoint === "string") await db.from("push_subscriptions").delete().eq("user_id", me.id).eq("endpoint", endpoint);
+  return { ok: true };
+}
+
+// The 30-minute heads-up, with a way to give the spot back.
+async function reminderMsg(userId: string, c: { slot_id: number; name: string; starts_at: string; room?: string | null; instructor?: string | null }, status: string, test = false): Promise<PushMsg> {
+  const drop = `${APP_URL}#/email/${await makeToken(userId, "drop", c.slot_id, new Date(c.starts_at).getTime())}`;
+  const mins = Math.max(1, Math.round((new Date(c.starts_at).getTime() - Date.now()) / 60e3));
+  const where = [c.room, c.instructor].filter(Boolean).join(" · ");
+  const soon = test ? `${fmtWhen(c.starts_at)}` : mins >= 60 ? `at ${timeOnly(c.starts_at)}` : `in ${mins} minutes (${timeOnly(c.starts_at)})`;
+  return {
+    title: `${test ? "Test: " : ""}${c.name} starts ${soon}`,
+    body: `${status === "waitlisted" ? "You're on the waitlist. " : ""}${where ? where + ". " : ""}Can't make it? Tap to give up your spot.`,
+    url: drop, tag: `reminder-${c.slot_id}`,
+    actions: [{ action: "drop", title: "Can't make it", url: drop }, { action: "ok", title: "I'm going" }],
+  };
+}
+
+const REMINDER_MINUTES = 30;
+async function remind() {
+  const now = Date.now();
+  const { data: soon } = await db.from("classes").select("slot_id,name,starts_at,room,instructor").is("removed_at", null)
+    .gt("starts_at", new Date(now + 10 * 60e3).toISOString()).lte("starts_at", new Date(now + REMINDER_MINUTES * 60e3).toISOString());
+  if (!soon?.length) return 0;
+  // Claim each reminder before sending, so it goes out once even if two jobs overlap.
+  const { data: due } = await db.from("requests").update({ reminded_at: new Date().toISOString() })
+    .in("slot_id", soon.map((c) => c.slot_id)).in("status", ["booked", "waitlisted"]).is("reminded_at", null)
+    .select("user_id,slot_id,status");
+  let sent = 0;
+  for (const r of due ?? []) {
+    const c = soon.find((x) => x.slot_id === r.slot_id)!;
+    sent += await pushTo(r.user_id, await reminderMsg(r.user_id, c, r.status)).catch(() => 0);
+  }
+  return sent;
+}
+
+// Admin: a sample reminder for your next class (or a plain test if you have none).
+async function pushTest(me: Profile & { is_admin: boolean }) {
+  if (!me.is_admin) throw new HttpError(403, "Only the admin can send a test notification.");
+  const { count } = await db.from("push_subscriptions").select("endpoint", { count: "exact", head: true }).eq("user_id", me.id);
+  if (!count) throw new HttpError(400, "Turn on notifications in the menu first (on the device you want to test).");
+  const { data: mine } = await db.from("requests").select("slot_id,status").eq("user_id", me.id).in("status", ["booked", "waitlisted"]);
+  const { data: next } = await db.from("classes").select("slot_id,name,starts_at,room,instructor")
+    .in("slot_id", (mine ?? []).map((r) => r.slot_id).concat(-1)).gt("starts_at", new Date().toISOString()).is("removed_at", null)
+    .order("starts_at").limit(1).maybeSingle();
+  const msg = next ? await reminderMsg(me.id, next, mine!.find((r) => r.slot_id === next.slot_id)!.status, true)
+    : { title: "Test notification", body: "Notifications from ClassClaim are working.", tag: "test" };
+  const sent = await pushTo(me.id, msg);
+  if (!sent) throw new HttpError(502, "No device accepted the notification. Try turning notifications off and on again.");
+  return { sent, sample: next ? next.name : null };
+}
+
+// ---------------------------------------------------------------------------
 // sync: refresh the class list, record changes, create requests from weekly rules
 
 async function sync() {
@@ -525,6 +676,7 @@ async function notifyRemoved(hits: { user_id: string; slot_id: number }[], remov
     if (p?.notify_email && c) {
       await notify(p.email, `Class removed: ${c.name}`, `${c.name} on ${fmtWhen(c.starts_at)} was removed from the schedule, so it won't be booked.`);
     }
+    if (c) await pushTo(h.user_id, { title: `Class removed: ${c.name}`, body: `${fmtWhen(c.starts_at)} was taken off the schedule, so it won't be booked.`, tag: `removed-${c.slot_id}`, url: `${APP_URL}#/changes` }).catch(() => 0);
   }
 }
 
@@ -571,15 +723,22 @@ async function bookOne(ss: SuperSaaS, person: Profile, r: Req, k: Klass, opts: {
     await notify(person.email, `${what}: ${k.name}`,
       `${what} for ${k.name} on ${fmtWhen(k.starts_at)}.${last.message ? `\n\nSuperSaaS said: ${last.message}` : ""}`);
   }
+  if (opts.waitForOpen) { // automatic bookings only; when you book in the app you already see the result
+    const what = status === "booked" ? "You're booked" : status === "waitlisted" ? "You're on the waitlist" : "Couldn't book";
+    await pushTo(person.id, { title: `${what}: ${k.name}`, tag: `booking-${k.slot_id}`, url: `${APP_URL}#/plan`,
+      body: `${fmtWhen(k.starts_at)}${status === "failed" && last.message ? `. ${last.message}` : ""}` }).catch(() => 0);
+  }
   return { status, message: last.message };
 }
 
 async function run() {
+  // Class reminders go out alongside booking, never ahead of it.
+  const reminding = remind().catch((e) => { console.error("reminders failed", e); return 0; });
   await db.rpc("tidy_requests");
   const { data: claimed, error } = await db.rpc("claim_due_requests", { lookahead_seconds: LOOKAHEAD_SECONDS });
   if (error) throw error;
   const due = (claimed ?? []) as Req[];
-  if (!due.length) return { processed: 0 };
+  if (!due.length) return { processed: 0, reminded: await reminding };
 
   const [{ data: people }, { data: klasses }] = await Promise.all([
     db.from("profiles").select("id,email,full_name,notify_email").in("id", [...new Set(due.map((r) => r.user_id))]),
@@ -614,7 +773,7 @@ async function run() {
     }
     return reqs.length;
   }));
-  return { processed: results.reduce((a, b) => a + b, 0) };
+  return { processed: results.reduce((a, b) => a + b, 0), reminded: await reminding };
 }
 
 // ---------------------------------------------------------------------------
@@ -792,6 +951,7 @@ Deno.serve(async (req) => {
     if (action === "digest") return json(await digest());
     if (action === "email_peek") return json(await emailPeek(body.token));
     if (action === "email_apply") return json(await emailApply(body.token));
+    if (action === "push_key") return json({ key: (await getVapid()).publicKey });
 
     const me = await currentUser(req);
     switch (action) {
@@ -804,6 +964,12 @@ Deno.serve(async (req) => {
         return json(await cancelClass(me, Number(body.slot_id)));
       case "digest_test":
         return json(await digestTest(me as Profile & { is_admin: boolean; daily_email: boolean }, body.kind));
+      case "push_subscribe":
+        return json(await pushSubscribe(me, body.subscription, body.device, body.quiet === true));
+      case "push_unsubscribe":
+        return json(await pushUnsubscribe(me, body.endpoint));
+      case "push_test":
+        return json(await pushTest(me as Profile & { is_admin: boolean }));
       case "decide":
         return json(await decide(me, body.id, body.approve === true, body.redirect_to));
       default:
