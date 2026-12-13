@@ -4,8 +4,8 @@
   --surface-2: #f1f2f5;
   --border: #e3e5ea;
   --text: #16181d;
-  --text-2: #5b606b;
-  --text-3: #8b909b;
+  --text-2: #4a4f59;
+  --text-3: #6c717d;
   --accent: #3b5bdb;
   --accent-soft: #e8edff;
   --good: #1f8a4c;  --good-soft: #e3f5ea;
@@ -17,10 +17,20 @@
   --radius: 12px;
   color-scheme: light;
 }
+/* Dark theme: when picked with the toggle, or when the device is dark and nothing was picked. */
+:root[data-theme="dark"] {
+  --bg: #0f1115; --surface: #171a20; --surface-2: #1f232b; --border: #2a2f39;
+  --text: #eceef2; --text-2: #b4bac6; --text-3: #8a91a0;
+  --accent: #6d8bff; --accent-soft: #1f2a4d;
+  --good: #4cc483; --good-soft: #143222; --warn: #f0b04d; --warn-soft: #3a2a10;
+  --bad: #ff6b78; --bad-soft: #3d1a1f; --info: #8aa2ff; --info-soft: #1f2a4d;
+  --shadow: 0 1px 2px rgba(0,0,0,.4); --shadow-lg: 0 12px 40px rgba(0,0,0,.5);
+  color-scheme: dark;
+}
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0f1115; --surface: #171a20; --surface-2: #1f232b; --border: #2a2f39;
-    --text: #eceef2; --text-2: #a5abb8; --text-3: #737a88;
+    --text: #eceef2; --text-2: #b4bac6; --text-3: #8a91a0;
     --accent: #6d8bff; --accent-soft: #1f2a4d;
     --good: #4cc483; --good-soft: #143222; --warn: #f0b04d; --warn-soft: #3a2a10;
     --bad: #ff6b78; --bad-soft: #3d1a1f; --info: #8aa2ff; --info-soft: #1f2a4d;
@@ -149,9 +159,11 @@ main { max-width: 1480px; margin: 0 auto; padding: 22px 24px 60px; }
 .daytabs { display: none; }
 .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; align-items: start; }
 .day-head {
-  display: flex; align-items: baseline; gap: 6px; padding: 4px 4px 10px; color: var(--text-2);
-  font-weight: 600; text-transform: uppercase; font-size: 11.5px; letter-spacing: .06em;
+  display: flex; align-items: baseline; gap: 6px; padding: 8px 4px 10px; color: var(--text-2);
+  font-weight: 700; text-transform: uppercase; font-size: 12px; letter-spacing: .06em;
+  position: sticky; top: 60px; z-index: 5; background: var(--bg);
 }
+.day-head small { font-size: 12px; color: var(--text-3); text-transform: none; letter-spacing: 0; font-weight: 600; }
 .day-head b { font-size: 20px; color: var(--text); letter-spacing: -.02em; text-transform: none; }
 .day-head.today { color: var(--accent); }
 .day-head.today b { color: #fff; background: var(--accent); border-radius: 8px; padding: 0 7px; }
@@ -170,12 +182,24 @@ main { max-width: 1480px; margin: 0 auto; padding: 22px 24px 60px; }
 .card.is-past { opacity: .5; box-shadow: none; }
 .card.is-removed .card-name { text-decoration: line-through; }
 .card-top { display: flex; justify-content: space-between; align-items: center; }
-.card-time { font-size: 11.5px; font-weight: 650; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.card-time { font-size: 12px; font-weight: 700; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.card-when { display: none; }
 .card-repeat { color: var(--accent); display: inline-flex; }
-.card-name { font-weight: 700; font-size: 13.5px; line-height: 1.25; }
-.card-meta { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-body { display: contents; }
+.card-name { font-weight: 750; font-size: 14px; line-height: 1.25; }
+.card-meta { font-size: 12.5px; font-weight: 500; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-bottom { display: flex; flex-direction: column; }
 .card-foot:empty { display: none; }
 .card-foot { margin-top: 4px; }
+
+/* Day bar (narrow screens) stays pinned while scrolling */
+.daybar { display: none; }
+.daylabel { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.daylabel span { flex: 1; text-align: center; color: var(--text-2); font-size: 14px; }
+.daylabel b { color: var(--text); font-size: 15.5px; }
+.daylabel small { display: block; font-size: 12px; color: var(--text-3); font-weight: 500; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.theme-btn { width: 36px; height: 36px; border-radius: 50%; border-color: var(--border); }
 
 .cap { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
 .cap-bar { flex: 1; height: 4px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
@@ -305,7 +329,29 @@ main { max-width: 1480px; margin: 0 auto; padding: 22px 24px 60px; }
   .day { display: none; }
   .day.on { display: block; }
   .day-head { display: none; }
-  .daytabs { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 14px; }
+  .daybar {
+    display: block; position: sticky; top: 60px; z-index: 15; margin: 0 -24px 12px; padding: 8px 24px 6px;
+    background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  .daytabs { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 6px; }
+
+  /* One day at a time: cards become rows that use the full width */
+  .card { flex-direction: row; align-items: stretch; gap: 12px; padding: 11px 12px 11px 15px; }
+  .card-top { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; width: 68px; flex: none; }
+  .card-time { display: none; }
+  .card-when { display: flex; flex-direction: column; font-variant-numeric: tabular-nums; }
+  .card-when b { font-size: 15px; font-weight: 750; color: var(--text); white-space: nowrap; }
+  .card-when span { font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+  .card-body { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+  .card-name { font-size: 16.5px; }
+  .card-meta { font-size: 14px; }
+  .card-bottom { flex-direction: row; align-items: center; gap: 10px; margin-top: 4px; }
+  .card-bottom .cap { flex: 1; margin-top: 0; }
+  .card-bottom .card-foot { margin-top: 0; }
+  .cap-text { font-size: 12.5px; font-weight: 600; }
+  .card .hint { font-size: 12.5px; font-weight: 600; }
+  .card .pill { font-size: 12.5px; }
   .daytab {
     position: relative; display: flex; flex-direction: column; align-items: center; padding: 7px 0; border-radius: 10px;
     border: 1px solid var(--border); background: var(--surface); cursor: pointer; color: var(--text-2);
@@ -321,13 +367,23 @@ main { max-width: 1480px; margin: 0 auto; padding: 22px 24px 60px; }
   .plan, .admin { grid-template-columns: 1fr; }
 }
 @media (max-width: 720px) {
-  .top { padding: 0 14px; gap: 10px; height: auto; min-height: 56px; flex-wrap: wrap; }
+  body { font-size: 15px; }
+  /* The top bar scrolls away on phones so the pinned day bar gets the space */
+  .top { position: static; padding: 0 14px; gap: 10px; height: auto; min-height: 56px; flex-wrap: wrap; }
   .tabs { order: 3; width: 100%; overflow-x: auto; padding-bottom: 8px; }
+  .tabs a { font-size: 15px; }
   .sync { display: none; }
-  main { padding: 16px 14px 60px; }
-  .search { min-width: 0; flex: 1 1 100%; }
+  main { padding: 14px 14px 60px; }
+  .toolbar { gap: 10px; margin-bottom: 10px; }
+  .search { min-width: 0; flex: 1 1 100%; height: 40px; }
   .filters { width: 100%; }
+  .chips { flex-wrap: nowrap; overflow-x: auto; margin: 0 -14px; padding: 0 14px 2px; scrollbar-width: none; width: calc(100% + 28px); }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; font-size: 14px; }
   .weeknav { width: 100%; justify-content: space-between; }
+  .daybar { top: 0; margin: 0 -14px 10px; padding: 8px 14px 6px; }
+  .daytab span { font-size: 11.5px; }
+  .daytab b { font-size: 18px; }
   .list-when { width: 74px; }
   .panel { padding: 22px 18px 40px; }
 }

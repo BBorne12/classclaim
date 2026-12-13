@@ -104,7 +104,25 @@ const ICONS = {
   bell: "M6 16V11a6 6 0 0112 0v5l2 2H4l2-2zM10 20a2 2 0 004 0",
   alert: "M12 9v4M12 17h.01M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z",
   close: "M6 6l12 12M18 6L6 18",
+  sun: "M12 17a5 5 0 100-10 5 5 0 000 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4",
+  moon: "M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z",
 };
+
+// Light/dark: follows the device until the member picks one; the choice is kept on this device.
+const THEME_KEY = "classclaim-theme";
+const currentTheme = () => document.documentElement.dataset.theme ||
+  (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+function ThemeToggle() {
+  const [theme, setTheme] = useState(currentTheme());
+  const flip = () => {
+    const next = theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem(THEME_KEY, next);
+    setTheme(next);
+  };
+  return html`<button class="icon-btn theme-btn" onClick=${flip} aria-label=${theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+    title=${theme === "dark" ? "Light mode" : "Dark mode"}><${Icon} name=${theme === "dark" ? "sun" : "moon"} size=${18} /></button>`;
+}
 const Icon = ({ name, size = 16 }) => html`
   <svg class="icon" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
        stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -145,13 +163,18 @@ function ClassCard({ c, req, rule, now, onOpen }) {
             style=${{ "--fc": f.color }} onClick=${() => onOpen(c.slot_id)}>
       <div class="card-top">
         <span class="card-time">${timeRange(c.starts_at, c.ends_at)}</span>
+        <span class="card-when"><b>${time(c.starts_at)}</b><span>${Math.round((new Date(c.ends_at) - new Date(c.starts_at)) / 60e3)} min</span></span>
         ${rule && html`<span class="card-repeat" title="Auto-booked every week"><${Icon} name="repeat" size=${12} /></span>`}
       </div>
-      <div class="card-name">${c.name}</div>
-      <div class="card-meta">${[c.instructor, c.room].filter(Boolean).join(" · ")}</div>
-      ${!past && state !== "removed" && html`<${Capacity} c=${c} />`}
-      <div class="card-foot">
-        ${STATUS[state] ? html`<${Pill} status=${state} />` : state === "not_open" ? html`<span class="hint"><${Icon} name="clock" size=${12} />${opensLabel(c.opens_at, now)}</span>` : null}
+      <div class="card-body">
+        <div class="card-name">${c.name}</div>
+        <div class="card-meta">${[c.instructor, c.room].filter(Boolean).join(" · ")}</div>
+        <div class="card-bottom">
+          ${!past && state !== "removed" && html`<${Capacity} c=${c} />`}
+          <div class="card-foot">
+            ${STATUS[state] ? html`<${Pill} status=${state} />` : state === "not_open" ? html`<span class="hint"><${Icon} name="clock" size=${12} />${opensLabel(c.opens_at, now)}</span>` : null}
+          </div>
+        </div>
       </div>
     </button>`;
 }
@@ -189,6 +212,22 @@ function ScheduleView({ data, now, onOpen, filters, setFilters }) {
     setWeek(w);
     setDay(w <= today && today <= addDays(w, 6) ? today : w);
   };
+  // Step one day at a time (phones), crossing into the next or previous week when needed.
+  const stepDay = (n) => {
+    const d = addDays(day, n);
+    if (d < firstDate || d > lastDate) return;
+    setDay(d);
+    if (d < week || d > addDays(week, 6)) setWeek(weekStart(d));
+  };
+  const swipe = useMemo(() => ({ x: 0, y: 0 }), []);
+  const onTouchStart = (e) => { swipe.x = e.touches[0].clientX; swipe.y = e.touches[0].clientY; };
+  const onTouchEnd = (e) => {
+    if (innerWidth > 1100) return;
+    const dx = e.changedTouches[0].clientX - swipe.x, dy = e.changedTouches[0].clientY - swipe.y;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 1.5 * Math.abs(dy)) stepDay(dx < 0 ? 1 : -1);
+  };
+  const dayCount = byDay.get(day)?.length ?? 0;
+
   const toggleFormat = (k) => {
     const s = new Set(filters.formats);
     s.has(k) ? s.delete(k) : s.add(k);
@@ -208,27 +247,36 @@ function ScheduleView({ data, now, onOpen, filters, setFilters }) {
         <div class="filters">
           <label class="search"><${Icon} name="search" /><input placeholder="Search classes, instructors…" value=${filters.q}
             onInput=${(e) => setFilters({ ...filters, q: e.target.value })} /></label>
-          ${Object.entries(FORMATS).map(([k, f]) => html`
-            <button class="chip ${filters.formats.has(k) ? "on" : ""}" style=${{ "--fc": f.color }} onClick=${() => toggleFormat(k)}>
-              <span class="dot"></span>${f.label}</button>`)}
-          <button class="chip chip-mine ${filters.mine ? "on" : ""}" onClick=${() => setFilters({ ...filters, mine: !filters.mine })}>
-            <${Icon} name="user" size=${13} />My classes</button>
+          <div class="chips">
+            <button class="chip chip-mine ${filters.mine ? "on" : ""}" onClick=${() => setFilters({ ...filters, mine: !filters.mine })}>
+              <${Icon} name="user" size=${13} />My classes</button>
+            ${Object.entries(FORMATS).map(([k, f]) => html`
+              <button class="chip ${filters.formats.has(k) ? "on" : ""}" style=${{ "--fc": f.color }} onClick=${() => toggleFormat(k)}>
+                <span class="dot"></span>${f.label}</button>`)}
+          </div>
         </div>
       </div>
 
-      <div class="daytabs">
-        ${days.map((d) => html`
-          <button class="daytab ${d === day ? "on" : ""} ${d === today ? "today" : ""}" onClick=${() => setDay(d)}>
-            <span>${SHORT_DAYS[weekdayOf(d)]}</span><b>${Number(d.slice(8))}</b>
-            ${byDay.get(d).some((c) => ["booked", "waitlisted", "scheduled"].includes(classState(c, data.reqBySlot.get(c.slot_id), now))) && html`<i></i>`}
-          </button>`)}
+      <div class="daybar">
+        <div class="daytabs">
+          ${days.map((d) => html`
+            <button class="daytab ${d === day ? "on" : ""} ${d === today ? "today" : ""}" onClick=${() => setDay(d)}>
+              <span>${SHORT_DAYS[weekdayOf(d)]}</span><b>${Number(d.slice(8))}</b>
+              ${byDay.get(d).some((c) => ["booked", "waitlisted", "scheduled"].includes(classState(c, data.reqBySlot.get(c.slot_id), now))) && html`<i></i>`}
+            </button>`)}
+        </div>
+        <div class="daylabel">
+          <button class="icon-btn" onClick=${() => stepDay(-1)} disabled=${day <= firstDate} aria-label="Previous day"><${Icon} name="chevL" /></button>
+          <span><b>${ymdLabel(day, { weekday: "long", month: "long", day: "numeric" })}</b>${day === today ? " · Today" : ""}<small>${dayCount} ${dayCount === 1 ? "class" : "classes"}</small></span>
+          <button class="icon-btn" onClick=${() => stepDay(1)} disabled=${day >= lastDate} aria-label="Next day"><${Icon} name="chevR" /></button>
+        </div>
       </div>
 
-      <div class="week">
+      <div class="week" onTouchStart=${onTouchStart} onTouchEnd=${onTouchEnd}>
         ${days.map((d) => html`
           <div class="day ${d === day ? "on" : ""} ${d < today ? "is-past" : ""}" key=${d}>
             <div class="day-head ${d === today ? "today" : ""}">
-              <span>${SHORT_DAYS[weekdayOf(d)]}</span><b>${Number(d.slice(8))}</b>
+              <span>${SHORT_DAYS[weekdayOf(d)]}</span><b>${Number(d.slice(8))}</b><small>${ymdLabel(d, { month: "short" })}</small>
             </div>
             <div class="day-list">
               ${byDay.get(d).length === 0 && html`<div class="empty-day">No classes</div>`}
@@ -689,6 +737,7 @@ function App({ backend }) {
       <div class="top-right">
         <span class="sync ${st?.last_sync_ok === false ? "bad" : ""}" title=${st?.last_sync_error || ""}>
           <i></i>${st?.last_sync_ok === false ? "Sync problem" : `Synced ${ago(st?.last_sync_at)}`}</span>
+        <${ThemeToggle} />
         <button class="me" onClick=${() => setMenu(!menu)} aria-label="Account">
           <span class="avatar">${(data.profile.full_name || data.profile.email)[0].toUpperCase()}</span>
         </button>

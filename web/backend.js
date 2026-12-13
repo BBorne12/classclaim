@@ -3,7 +3,8 @@
 const SUPABASE_JS = "https://esm.sh/@supabase/supabase-js@2.46.1";
 
 export async function createBackend(cfg) {
-  if (!cfg.supabaseUrl || !cfg.supabaseAnonKey) return createDemoBackend();
+  // Add ?demo to the address to try the app with pretend bookings.
+  if (!cfg.supabaseUrl || !cfg.supabaseAnonKey || new URLSearchParams(location.search).has("demo")) return createDemoBackend();
   const { createClient } = await import(SUPABASE_JS);
   // Phones drop connections when the screen sleeps; never let a request hang forever.
   const fetchWithTimeout = (input, init = {}) =>
