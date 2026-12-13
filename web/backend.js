@@ -90,6 +90,8 @@ export async function createBackend(cfg) {
     sendTestDigest: (kind = "evening") => call("digest_test", { kind }),
     emailPeek: (token) => call("email_peek", { token }),
     emailApply: (token) => call("email_apply", { token }),
+    setBookingPaused: (value) => q(sb.from("app_settings").update({ booking_paused: value, updated_at: new Date().toISOString() }).eq("id", 1)),
+    adminStats: () => q(sb.rpc("admin_stats")),
     confirmRules: (ids = null) => q(sb.rpc("confirm_rules", { rule_ids: ids })),
     setTrusted: (uid, value) => q(sb.rpc("set_trusted", { uid, value })),
     setConfirmEmail: (id, value) => q(sb.from("profiles").update({ confirm_email: value }).eq("id", id)),
@@ -240,6 +242,9 @@ function createDemoBackend() {
       save();
     },
     async addRule(rule) {
+      if (!data.profile.is_admin && data.rules.filter((r) => r.active).length >= (window.CLASSCLAIM_CONFIG?.weeklyLimit ?? 6)) {
+        throw new Error(`You can auto-book up to ${window.CLASSCLAIM_CONFIG?.weeklyLimit ?? 6} weekly classes. Turn one off or remove it first.`);
+      }
       if (data.rules.some((r) => r.class_name === rule.class_name && r.weekday === rule.weekday && r.local_time === rule.local_time)) {
         throw new Error("You already auto-book that class every week.");
       }
@@ -263,7 +268,12 @@ function createDemoBackend() {
     async setNotify(_id, value) { data.profile.notify_email = value; },
     async setDailyEmail(_id, value) { data.profile.daily_email = value; },
     async setMorningEmail(_id, value) { data.profile.morning_email = value; },
-    async setShowSupport(value) { data.settings = { show_support: value }; },
+    async setShowSupport(value) { data.settings = { ...(data.settings ?? {}), show_support: value }; },
+    async setBookingPaused(value) { data.settings = { ...(data.settings ?? {}), booking_paused: value }; },
+    async adminStats() {
+      return { members: 14, members_30: 5, weekly: 31, weekly_people: 11, booked_30: 112, booked_all: 260,
+        released_30: 17, released_all: 33, released_link_30: 12, skipped_30: 9, skipped_all: 21, paused_30: 4, paused_all: 4 };
+    },
     async confirmRules(ids = null) {
       const hit = data.rules.filter((r) => r.active && (!ids || ids.includes(r.id)));
       hit.forEach((r) => Object.assign(r, { confirmed_at: now().toISOString(), lapsed: false }));

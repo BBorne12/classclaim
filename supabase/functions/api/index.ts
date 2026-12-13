@@ -29,7 +29,8 @@ const EMAIL_FROM = Deno.env.get("EMAIL_FROM") ?? "";
 
 const LOOKAHEAD_SECONDS = 75; // the per-minute job claims classes opening within this window
 const RETRY_WINDOW_SECONDS = 40; // keep retrying this long after a window opens
-const USER_AGENT = "ClassClaim/1.0 (self-hosted class booking helper)";
+// Tells the class site's staff who this is and where to read about it.
+const USER_AGENT = "ClassClaim/1.0 (+https://classclaim.cc/#/about; independent class booking helper)";
 
 const db: SupabaseClient = createClient(SUPABASE_URL, SERVICE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -149,6 +150,7 @@ class SuperSaaS {
   }
 
   async request(url: string, init: { method?: string; form?: Record<string, string>; ajax?: boolean } = {}) {
+    if (await bookingPaused()) throw new HttpError(503, PAUSED_MSG); // the admin's emergency stop
     let target = new URL(url, SCHEDULE_URL).toString();
     let method = init.method ?? "GET";
     let body: string | undefined = init.form ? new URLSearchParams(init.form).toString() : undefined;
@@ -247,6 +249,16 @@ const CORS = {
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { ...CORS, "content-type": "application/json" } });
+}
+
+// The admin's "Pause all booking" switch: while on, nothing contacts the class site.
+const PAUSED_MSG = "ClassClaim is paused right now. Please use the official schedule for now.";
+let pausedCache: { at: number; value: boolean } | null = null;
+async function bookingPaused() {
+  if (pausedCache && Date.now() - pausedCache.at < 15e3) return pausedCache.value;
+  const { data } = await db.from("app_settings").select("booking_paused").eq("id", 1).maybeSingle();
+  pausedCache = { at: Date.now(), value: !!data?.booking_paused };
+  return pausedCache.value;
 }
 
 class HttpError extends Error {
@@ -351,7 +363,7 @@ async function emailApply(token: unknown) {
     await db.from("profiles").update(t.a === "stop" ? { daily_email: false } : { morning_email: false }).eq("id", t.u);
     return { done: "stopped" };
   }
-  return await cancelClass(t.who, t.s!);
+  return await cancelClass(t.who, t.s!, "link");
 }
 
 // ---------------------------------------------------------------------------
@@ -735,6 +747,7 @@ async function checkins() {
 // sync: refresh the class list, record changes, create requests from weekly rules
 
 async function sync() {
+  if (await bookingPaused()) return { skipped: "ClassClaim is paused" };
   const ss = new SuperSaaS("");
   let page;
   try {
@@ -872,6 +885,7 @@ async function run() {
   // Class reminders go out alongside booking, never ahead of it.
   const reminding = remind().catch((e) => { console.error("reminders failed", e); return 0; });
   await db.rpc("tidy_requests");
+  if (await bookingPaused()) return { paused: true, reminded: await reminding }; // scheduled classes wait
   const { data: claimed, error } = await db.rpc("claim_due_requests", { lookahead_seconds: LOOKAHEAD_SECONDS });
   if (error) throw error;
   const due = (claimed ?? []) as Req[];
@@ -966,6 +980,7 @@ async function requestClass(me: Profile, slotId: number, joinWaitlist: boolean) 
   if (new Date(k.opens_at) > new Date()) return { status: "scheduled", opens_at: k.opens_at };
 
   // Window is already open: book right now.
+  if (await bookingPaused()) throw new HttpError(503, PAUSED_MSG);
   const { data: claimed } = await db.from("requests").update({ status: "in_progress", claimed_at: new Date().toISOString() })
     .eq("id", r.id).eq("status", "scheduled").select().single();
   if (!claimed) return { status: "in_progress" };
@@ -975,7 +990,7 @@ async function requestClass(me: Profile, slotId: number, joinWaitlist: boolean) 
   return await bookOne(ss, me, claimed as Req, k as Klass, { waitForOpen: false });
 }
 
-async function cancelClass(me: Profile, slotId: number) {
+async function cancelClass(me: Profile, slotId: number, via: "app" | "link" = "app") {
   const { data: r } = await db.from("requests").select("*").eq("user_id", me.id).eq("slot_id", slotId).maybeSingle();
   const now = new Date().toISOString();
   if (r && r.status === "scheduled") {
@@ -990,7 +1005,7 @@ async function cancelClass(me: Profile, slotId: number) {
   }
   const result = await ss.cancel(slotId);
   if (!result.ok) throw new HttpError(502, result.message);
-  const patch = { status: "cancelled", completed_at: now, message: "Cancelled from ClassClaim." };
+  const patch = { status: "cancelled", completed_at: now, message: "Cancelled from ClassClaim.", cancelled_via: via };
   if (r) await db.from("requests").update(patch).eq("id", r.id);
   else await db.from("requests").insert({ user_id: me.id, slot_id: slotId, ...patch });
   return { status: "cancelled" };
@@ -1038,6 +1053,7 @@ async function start(email: unknown, redirectTo: unknown) {
   }
 
   // New here: the email must belong to an account on the class site.
+  if (await bookingPaused()) throw new HttpError(503, "New sign-ups are paused right now. Please try again later.");
   let fullName: string | null = null;
   try {
     fullName = (await new SuperSaaS(addr).login()).fullName ?? null;

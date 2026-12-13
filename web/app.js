@@ -111,6 +111,8 @@ const ICONS = {
   share: "M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2",
   plus: "M12 5v14M5 12h14",
   dots: "M12 5.5h.01M12 12h.01M12 18.5h.01",
+  info: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v5M12 7.5h.01",
+  pause: "M9 5v14M15 5v14",
   heart: "M12 20.5s-7.5-4.6-9.3-9.4C1.4 7.6 3.6 4 7.2 4c2 0 3.6 1.1 4.8 2.8C13.2 5.1 14.8 4 16.8 4c3.6 0 5.8 3.6 4.5 7.1-1.8 4.8-9.3 9.4-9.3 9.4z",
 };
 
@@ -570,7 +572,8 @@ function PlanView({ data, now, onOpen, actions, busy }) {
     <section class="plan">
       <div class="plan-col">
         <h2>Weekly auto-book</h2>
-        <p class="lede">These classes are booked for you every week the moment booking opens.</p>
+        <p class="lede">These classes are booked for you every week the moment booking opens.${!(data.profile.is_admin || data.profile.trusted) && data.rules.length > 0
+          ? ` Using ${data.rules.filter((r) => r.active).length} of ${CFG.weeklyLimit || 6}.` : ""}</p>
         ${(() => {
           const ck = checkinState(data, now);
           if (!ck) return null;
@@ -684,12 +687,38 @@ function ChangesView({ data, onOpen }) {
 // ---------------------------------------------------------------------------
 // Requests (admin only) and inviting friends (everyone)
 
+// The numbers worth showing the Monon Center: what ClassClaim books, and what it gives back.
+function AdminStats({ backend }) {
+  const [s, setS] = useState(null);
+  const [err, setErr] = useState(null);
+  useEffect(() => { backend.adminStats().then(setS).catch((e) => setErr(e.message)); }, []);
+  if (err) return html`<p class="fine">Couldn't load the numbers: ${err}</p>`;
+  if (!s) return null;
+  const tile = (label, value, note) => html`<div class="stat"><span class="stat-label">${label}</span><b class="stat-value">${value}</b><span class="stat-note">${note}</span></div>`;
+  return html`
+    <h2>Last 30 days</h2>
+    <div class="stats">
+      ${tile("Members", s.members, `${s.members_30} joined`)}
+      ${tile("Weekly auto-books", s.weekly, `held by ${s.weekly_people} ${s.weekly_people === 1 ? "member" : "members"}`)}
+      ${tile("Classes booked", s.booked_30, `${s.booked_all} all time`)}
+      ${tile("Spots given back", s.released_30, `${s.released_link_30} from a reminder or email · ${s.released_all} all time`)}
+      ${tile("Skipped before booking", s.skipped_30, `${s.skipped_all} all time`)}
+      ${tile("Paused at check-in", s.paused_30, `${s.paused_all} all time`)}
+    </div>`;
+}
+
 function AdminSettings({ backend, settings, run, busy }) {
   const live = backend.mode !== "demo";
   return html`
     <div class="admin-settings">
+      <${AdminStats} backend=${backend} />
       <h2>Settings</h2>
       <ul class="list list-compact">
+        <li class=${settings?.booking_paused ? "is-alert" : ""}>
+          <div class="list-main"><b>Pause all booking</b><span>Emergency stop: ClassClaim stops contacting the class site (no booking, syncing or cancelling) and members see a notice. Scheduled classes wait until you turn it back off.</span></div>
+          <label class="switch"><input type="checkbox" checked=${!!settings?.booking_paused} disabled=${busy}
+            onChange=${(e) => (!e.target.checked || confirm("Pause all booking for everyone?")) ? run(() => backend.setBookingPaused(e.target.checked), e.target.checked ? "All booking is paused." : "Booking is back on.") : (e.target.checked = false)} /><span></span></label>
+        </li>
         <li>
           <div class="list-main"><b>Show "Support ClassClaim"</b><span>Adds the Venmo support item to everyone's account menu.</span></div>
           <label class="switch"><input type="checkbox" checked=${!!settings?.show_support} disabled=${busy}
@@ -889,6 +918,49 @@ function EmailAction({ backend, token, signedIn }) {
 }
 
 // ---------------------------------------------------------------------------
+// How it works & privacy: public, for members, newcomers and Monon staff alike.
+
+function AboutPage({ signedIn }) {
+  const limit = CFG.weeklyLimit || 6;
+  const back = signedIn ? "#/schedule" : location.pathname;
+  return html`<div class="auth about"><div class="auth-card about-card">
+    <div class="brand brand-lg"><span class="logo">${logo}</span>${CFG.appName || "ClassClaim"}</div>
+    <h1>How it works & privacy</h1>
+    <p>ClassClaim is a free, independent helper for Monon Community Center group fitness members. It books the classes you choose the moment booking opens, so you don't have to be at your phone at that exact minute.</p>
+
+    <h2>How it works</h2>
+    <ol>
+      <li>You sign in with the same email you use on the Monon class schedule. ClassClaim is invite-only, and each new member is approved by hand.</li>
+      <li>You pick classes, either once or every week.</li>
+      <li>When booking opens, ClassClaim signs in to the official schedule with your email, just as you would, and books your spot. If a class is full, it joins the waitlist only if you allowed it.</li>
+      <li>It checks the official schedule once an hour for new classes and changes, and tells you if one of yours moves or is cancelled.</li>
+    </ol>
+
+    <h2>Fair use</h2>
+    <ul>
+      <li><b>A limit per person:</b> up to ${limit} weekly auto-booked classes.</li>
+      <li><b>Monthly check-in:</b> on the 1st, members confirm the weekly classes they still want. Anything not confirmed by the 5th is paused, so spots aren't held for people who stopped coming.</li>
+      <li><b>Easy to give a spot back:</b> a reminder 30 minutes before class (and the evening before, by email) has a "Can't make it" button that cancels the booking so someone else can have it.</li>
+      <li><b>No special access:</b> ClassClaim books through the same public schedule everyone uses, and follows its rules and limits.</li>
+      <li><b>An off switch:</b> the person who runs ClassClaim can pause all booking instantly, for example if the Monon Center asks.</li>
+    </ul>
+
+    <h2>Privacy</h2>
+    <ul>
+      <li><b>What's stored:</b> your email, your name as it appears on the class schedule, the classes you picked and booked, your email and notification settings, and the addresses your devices give for notifications.</li>
+      <li><b>What isn't:</b> no passwords (the class schedule signs in by email only), no payment details, no ads or tracking.</li>
+      <li><b>Never sold or shared.</b> Data is stored with Supabase and emails are sent through Resend, only to run ClassClaim.</li>
+      <li><b>Leaving:</b> ask${CFG.contactEmail ? html` at <a href=${"mailto:" + CFG.contactEmail}>${CFG.contactEmail}</a>` : " the person who runs ClassClaim"} and your account and data are deleted.</li>
+    </ul>
+
+    <h2>Who runs it</h2>
+    <p>ClassClaim is run independently by a Monon Center member${CFG.contactEmail ? html`. Questions or concerns: <a href=${"mailto:" + CFG.contactEmail}>${CFG.contactEmail}</a>` : ""}.</p>
+    <p class="fine">${DISCLAIMER}</p>
+    <a class="btn btn-ghost btn-block" href=${back}>${signedIn ? "Back to ClassClaim" : "Back"}</a>
+  </div></div>`;
+}
+
+// ---------------------------------------------------------------------------
 // Welcome: sign in, or ask for access
 
 function AuthScreen({ backend }) {
@@ -961,7 +1033,8 @@ function AuthScreen({ backend }) {
         ${state.error && html`<div class="form-error">${state.error}</div>`}
         <button class="btn btn-primary btn-block" disabled=${state.step === "busy"}>
           ${state.step === "busy" ? "Checking…" : "Continue"}</button>
-      </form>`;
+      </form>
+      <div class="auth-links"><a href="#/about"><${Icon} name="info" size=${15} />How it works & privacy</a><a href=${demoUrl}><${Icon} name="bolt" size=${15} />Try the demo</a></div>`;
   }
   return html`
     <div class="auth">
@@ -1116,6 +1189,7 @@ function App({ backend }) {
     setConfirmEmail: (v) => run(() => backend.setConfirmEmail(data.profile.id, v), v ? "Check-in emails are back on." : "Check-in emails turned off."),
   };
 
+  if (route.name === "about") return html`<${AboutPage} signedIn=${!!session} />`;
   if (route.name === "email" && route.arg) return html`<${EmailAction} backend=${backend} token=${route.arg} signedIn=${!!session} />`;
   if (session === undefined && stalled) return html`<div class="loading"><div class="empty">ClassClaim is taking longer than usual to start.<br />
     <button class="btn btn-primary mt" onClick=${() => location.reload()}>Reload</button></div></div>`;
@@ -1164,6 +1238,7 @@ function App({ backend }) {
                 onChange=${(e) => run(() => backend.setMorningEmail(data.profile.id, e.target.checked), e.target.checked ? "You'll get the day's classes each morning at 5 AM." : "Morning emails turned off.")} /><span></span></span></label>`}
             ${!installer.hidden && html`<button class="menu-item" onClick=${() => { setMenu(false); installer.install(() => setInstallHelp(true)); }}><${Icon} name="download" />Install as an app</button>`}
             <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
+            <a class="menu-item" href="#/about" onClick=${() => setMenu(false)}><${Icon} name="info" />How it works & privacy</a>
             ${CFG.venmoUser && data.settings?.show_support && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
             <button class="menu-item" onClick=${() => backend.signOut()}><${Icon} name="close" />${backend.mode === "demo" ? "Reset demo" : "Sign out"}</button>
             <p class="menu-note">${DISCLAIMER}</p>
@@ -1172,6 +1247,7 @@ function App({ backend }) {
     </header>
 
     <main>
+      ${data.settings?.booking_paused && html`<div class="notice bad"><${Icon} name="pause" /><span>ClassClaim is paused right now, so it isn't booking anything. Please use the <a href=${CFG.scheduleUrl} target="_blank" rel="noopener">official schedule</a> for now.</span></div>`}
       ${linking && html`<div class="notice ${linking.state === "error" ? "bad" : ""}">
         ${linking.state === "busy" ? html`<div class="spinner sm"></div> Connecting to your SuperSaaS account…`
           : html`<${Icon} name="alert" /> ${linking.message} <button class="btn btn-ghost btn-sm" onClick=${() => setLinking(null) || reload()}>Retry</button>`}

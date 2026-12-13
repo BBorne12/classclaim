@@ -11,6 +11,10 @@ window.CLASSCLAIM_CONFIG = {
   venmoUser: "Benjamin-Borne-6",
   // Evening summary email (sent through Resend from hello@classclaim.cc).
   emailNotices: true,
+  // Shown on the "How it works & privacy" page. Leave empty to hide (needs a real inbox).
+  contactEmail: "",
+  // Most weekly auto-books one member can have (must match weekly_limit() in the database).
+  weeklyLimit: 6,
   // Color groups used by the schedule (the number SuperSaaS gives each class).
   formats: {
     1: { label: "Cardio", color: "#e5484d" },
