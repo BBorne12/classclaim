@@ -71,6 +71,10 @@ export async function createBackend(cfg) {
 
     link: () => call("link"),
     syncNow: () => call("sync"),
+    setDailyEmail: (id, value) => q(sb.from("profiles").update({ daily_email: value }).eq("id", id)),
+    sendTestDigest: () => call("digest_test"),
+    emailPeek: (token) => call("email_peek", { token }),
+    emailApply: (token) => call("email_apply", { token }),
     requestClass: (slot_id, join_waitlist) => call("request", { slot_id, join_waitlist }),
     cancelClass: (slot_id) => call("cancel", { slot_id }),
     setRequestStatus: (id, status) => q(sb.from("requests").update({ status }).eq("id", id)),
@@ -120,7 +124,7 @@ function createDemoBackend() {
     const sample = (i) => upcoming[Math.min(i, upcoming.length - 1)];
     data = {
       classes,
-      profile: { id: "demo", email: "you@example.com", full_name: "Demo Member", is_admin: false, notify_email: true, linked_at: now().toISOString() },
+      profile: { id: "demo", email: "you@example.com", full_name: "Demo Member", is_admin: false, daily_email: true, notify_email: true, linked_at: now().toISOString() },
       requests: saved?.requests ?? [],
       rules: saved?.rules ?? [],
       access: [
@@ -231,6 +235,8 @@ function createDemoBackend() {
       save();
     },
     async setNotify(_id, value) { data.profile.notify_email = value; },
+    async setDailyEmail(_id, value) { data.profile.daily_email = value; },
+    async emailPeek() { throw new Error("Email links don't work in the demo."); },
     async listAccessRequests() { return clone(data.access); },
     async decideRequest(id, approve) {
       const r = data.access.find((r) => r.id === id);

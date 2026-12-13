@@ -602,6 +602,55 @@ function InviteView({ data, toast }) {
 }
 
 // ---------------------------------------------------------------------------
+// Buttons in emails land here: confirm first (mail apps sometimes open links on their own).
+
+function EmailAction({ backend, token, signedIn }) {
+  const [state, setState] = useState({ step: "loading" });
+  useEffect(() => {
+    backend.emailPeek(token).then((info) => setState({ step: "confirm", info }))
+      .catch((e) => setState({ step: "error", message: e.message }));
+  }, [token]);
+  const confirmIt = async () => {
+    setState((s) => ({ ...s, step: "busy" }));
+    try { const r = await backend.emailApply(token); setState((s) => ({ ...s, step: "done", result: r })); }
+    catch (e) { setState((s) => ({ ...s, step: "confirm", error: e.message })); }
+  };
+  const home = html`<a class="btn btn-ghost btn-block" href=${location.pathname + "#/schedule"}>${signedIn ? "Back to ClassClaim" : "Open ClassClaim"}</a>`;
+  const i = state.info;
+  let body;
+  if (state.step === "loading") body = html`<div class="loading" style="min-height:120px"><div class="spinner"></div></div>`;
+  else if (state.step === "error") body = html`<h1>Link not available</h1><p>${state.message}</p>${home}`;
+  else if (state.step === "done") {
+    body = i.action === "stop"
+      ? html`<div class="auth-icon good"><${Icon} name="check" size=${26} /></div><h1>Emails stopped</h1>
+          <p>You won't get the evening summary anymore. You can turn it back on any time from the menu in ClassClaim.</p>${home}`
+      : html`<div class="auth-icon good"><${Icon} name="check" size=${26} /></div>
+          <h1>${state.result?.status === "skipped" ? "Skipped" : "Spot released"}</h1>
+          <p>${state.result?.status === "skipped" ? html`ClassClaim won't book <b>${i.name}</b> on ${i.when}.`
+            : html`You're no longer signed up for <b>${i.name}</b> on ${i.when}. Thanks for freeing up the spot!`}</p>${home}`;
+  } else if (i.action === "stop") {
+    body = html`<h1>Stop evening emails?</h1>
+      <p>${i.already ? "The evening summary is already off for " : "This turns off the evening summary for "}<b>${i.email}</b>.</p>
+      ${state.error && html`<div class="form-error">${state.error}</div>`}
+      ${!i.already && html`<button class="btn btn-primary btn-block" disabled=${state.step === "busy"} onClick=${confirmIt}>${state.step === "busy" ? "One moment…" : "Stop emails"}</button>`}
+      ${home}`;
+  } else {
+    const auto = i.status === "scheduled";
+    const gone = !["booked", "waitlisted", "scheduled", "in_progress"].includes(i.status);
+    body = html`<h1>${auto ? "Skip this class?" : "Can't make it?"}</h1>
+      <p><b>${i.name}</b><br />${i.when}${i.instructor ? html` · ${i.instructor}` : ""}</p>
+      ${gone ? html`<p>You're not signed up for this class anymore.</p>` : html`
+        <p>${auto ? "ClassClaim won't try to book it." : i.status === "waitlisted" ? "This takes you off the waitlist." : "This cancels your spot so someone else can have it."}</p>
+        ${state.error && html`<div class="form-error">${state.error}</div>`}
+        <button class="btn btn-danger btn-block" disabled=${state.step === "busy"} onClick=${confirmIt}>
+          ${state.step === "busy" ? "One moment…" : auto ? "Skip it" : i.status === "waitlisted" ? "Leave the waitlist" : "Cancel my spot"}</button>`}
+      ${home}`;
+  }
+  return html`<div class="auth"><div class="auth-card">
+    <div class="brand brand-lg"><span class="logo">${logo}</span>${CFG.appName || "ClassClaim"}</div>${body}</div></div>`;
+}
+
+// ---------------------------------------------------------------------------
 // Welcome: sign in, or ask for access
 
 function AuthScreen({ backend }) {
@@ -799,6 +848,7 @@ function App({ backend }) {
     deleteRule: (r) => run(() => backend.deleteRule(r.id), "Weekly auto-book removed."),
   };
 
+  if (route.name === "email" && route.arg) return html`<${EmailAction} backend=${backend} token=${route.arg} signedIn=${!!session} />`;
   if (session === undefined) return html`<div class="loading"><div class="spinner"></div></div>`;
   if (!session) return html`<${AuthScreen} backend=${backend} />`;
   if (route.name === "join") { location.hash = "#/schedule"; }
@@ -832,9 +882,11 @@ function App({ backend }) {
           <div class="scrim clear" onClick=${() => setMenu(false)}></div>
           <div class="menu">
             <div class="menu-head"><b>${data.profile.full_name || "Not linked yet"}</b><span>${data.profile.email}</span></div>
-            ${CFG.emailNotices && html`<label class="menu-item"><${Icon} name="bell" />Email me about bookings
-              <span class="switch sm"><input type="checkbox" checked=${data.profile.notify_email}
-                onChange=${(e) => run(() => backend.setNotify(data.profile.id, e.target.checked))} /><span></span></span></label>`}
+            ${CFG.emailNotices && html`<label class="menu-item"><${Icon} name="bell" />Evening email summary
+              <span class="switch sm"><input type="checkbox" checked=${data.profile.daily_email}
+                onChange=${(e) => run(() => backend.setDailyEmail(data.profile.id, e.target.checked), e.target.checked ? "You'll get tomorrow's classes each evening." : "Evening emails turned off.")} /><span></span></span></label>`}
+            ${CFG.emailNotices && data.profile.is_admin && backend.mode !== "demo" && html`<button class="menu-item" onClick=${() => { setMenu(false); run(() => backend.sendTestDigest(), (r) => `Test summary sent to ${r.to}.`); }}>
+              <${Icon} name="bell" />Send me a test summary</button>`}
             <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
             ${CFG.venmoUser && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
             <button class="menu-item" onClick=${() => backend.signOut()}><${Icon} name="close" />${backend.mode === "demo" ? "Reset demo" : "Sign out"}</button>

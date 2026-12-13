@@ -23,7 +23,7 @@ function serverKey(): string {
 }
 const SERVICE_KEY = serverKey();
 const CRON_SECRET = Deno.env.get("CRON_SECRET") ?? "";
-const APP_URL = Deno.env.get("APP_URL") ?? "";
+const APP_URL = Deno.env.get("APP_URL") ?? "https://classclaim.cc/";
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
 const EMAIL_FROM = Deno.env.get("EMAIL_FROM") ?? "";
 
@@ -286,6 +286,148 @@ async function notify(to: string, subject: string, text: string) {
 }
 
 const isEmail = (s: unknown): s is string => typeof s === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+
+// ---------------------------------------------------------------------------
+// Email links: signed, so a button in an email can act without signing in.
+
+const enc = new TextEncoder();
+const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+let linkKey: Promise<CryptoKey> | null = null;
+const getLinkKey = () => linkKey ??= crypto.subtle.importKey("raw", enc.encode("classclaim-email-links:" + SERVICE_KEY),
+  { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+
+type LinkAction = "drop" | "stop";
+async function makeToken(u: string, a: LinkAction, s: number | null, expires: number) {
+  const body = b64url(enc.encode(JSON.stringify({ u, a, s, x: Math.floor(expires / 1000) })));
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await getLinkKey(), enc.encode(body)));
+  return `${body}.${b64url(sig)}`;
+}
+async function readToken(token: unknown) {
+  const [body, sig] = typeof token === "string" ? token.split(".") : [];
+  if (!body || !sig) throw new HttpError(400, "This link is incomplete.");
+  const ok = await crypto.subtle.verify("HMAC", await getLinkKey(), unb64url(sig), enc.encode(body)).catch(() => false);
+  if (!ok) throw new HttpError(400, "This link isn't valid.");
+  const t = JSON.parse(new TextDecoder().decode(unb64url(body))) as { u: string; a: LinkAction; s: number | null; x: number };
+  if (t.x * 1000 < Date.now()) throw new HttpError(410, "This link has expired.");
+  const { data: who } = await db.from("profiles").select("*").eq("id", t.u).maybeSingle();
+  if (!who) throw new HttpError(404, "That account no longer exists.");
+  return { ...t, who: who as Profile & { daily_email: boolean } };
+}
+
+// What an email button will do (shown on a confirm page first, since mail apps sometimes open links on their own).
+async function emailPeek(token: unknown) {
+  const t = await readToken(token);
+  if (t.a === "stop") return { action: "stop", email: t.who.email, already: !t.who.daily_email };
+  const [{ data: c }, { data: r }] = await Promise.all([
+    db.from("classes").select("name,starts_at,instructor,room").eq("slot_id", t.s!).maybeSingle(),
+    db.from("requests").select("status").eq("user_id", t.u).eq("slot_id", t.s!).maybeSingle(),
+  ]);
+  if (!c) throw new HttpError(404, "That class is no longer on the schedule.");
+  return { action: "drop", name: c.name, when: fmtWhen(c.starts_at), instructor: c.instructor, room: c.room, status: r?.status ?? null };
+}
+
+async function emailApply(token: unknown) {
+  const t = await readToken(token);
+  if (t.a === "stop") {
+    await db.from("profiles").update({ daily_email: false }).eq("id", t.u);
+    return { done: "stopped" };
+  }
+  return await cancelClass(t.who, t.s!);
+}
+
+// ---------------------------------------------------------------------------
+// Evening summary: tomorrow's classes, each with a button to drop it.
+
+const TZ = Deno.env.get("SCHEDULE_TZ") ?? "America/Indiana/Indianapolis";
+const DIGEST_HOUR = 19; // 7 PM local
+const localParts = (d = new Date()) => Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+  timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23",
+}).formatToParts(d).map((p) => [p.type, p.value]));
+const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+const timeOnly = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
+
+async function sendEmail(to: string, subject: string, html: string, text: string, unsubscribe?: string) {
+  if (!RESEND_API_KEY || !EMAIL_FROM) throw new HttpError(503, "Email isn't set up yet (RESEND_API_KEY / EMAIL_FROM).");
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: `Bearer ${RESEND_API_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify({ from: EMAIL_FROM, to, subject, html, text, ...(unsubscribe ? { headers: { "List-Unsubscribe": `<${unsubscribe}>` } } : {}) }),
+  });
+  if (!res.ok) throw new HttpError(502, `Email failed: ${await res.text()}`);
+}
+
+async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string, opts: { always?: boolean } = {}) {
+  // Pick up anything booked directly on the class site first.
+  await linkAccount(p).catch(() => null);
+  const { data: reqs } = await db.from("requests").select("slot_id,status").eq("user_id", p.id)
+    .in("status", ["booked", "waitlisted", "scheduled", "in_progress"]);
+  const ids = (reqs ?? []).map((r) => r.slot_id);
+  const { data: classes } = await db.from("classes").select("slot_id,name,starts_at,ends_at,instructor,room,local_date,removed_at")
+    .in("slot_id", ids.length ? ids : [-1]).eq("local_date", tomorrow).is("removed_at", null).order("starts_at");
+  const since = new Date(Date.now() - 24 * 3600e3).toISOString();
+  const { data: changes } = await db.from("class_changes").select("slot_id,kind,old_value,new_value,class_name,starts_at")
+    .in("slot_id", ids.length ? ids : [-1]).gte("detected_at", since);
+  if (!opts.always && !classes?.length && !changes?.length) return false;
+
+  const statusOf = new Map((reqs ?? []).map((r) => [r.slot_id, r.status]));
+  const label: Record<string, string> = { booked: "Booked", waitlisted: "Waitlisted", scheduled: "Will auto-book", in_progress: "Booking now" };
+  const day = new Date(tomorrow + "T12:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" });
+  const stop = `${APP_URL}#/email/${await makeToken(p.id, "stop", null, Date.now() + 120 * 86400e3)}`;
+  const rows: string[] = [], lines: string[] = [];
+  for (const c of classes ?? []) {
+    const st = statusOf.get(c.slot_id) ?? "booked";
+    const drop = `${APP_URL}#/email/${await makeToken(p.id, "drop", c.slot_id, new Date(c.starts_at).getTime())}`;
+    const btn = st === "scheduled" ? "Skip this one" : "Can't make it";
+    rows.push(`<tr><td style="padding:12px 0;border-top:1px solid #e3e5ea;vertical-align:top;width:84px;font-weight:700;color:#16181d">${esc(timeOnly(c.starts_at))}</td>
+      <td style="padding:12px 8px;border-top:1px solid #e3e5ea;vertical-align:top"><div style="font-weight:700;color:#16181d;font-size:15px">${esc(c.name)}</div>
+      <div style="color:#4a4f59;font-size:13px">${esc([c.instructor, c.room].filter(Boolean).join(" · "))}</div>
+      <div style="color:${st === "booked" ? "#1f8a4c" : st === "waitlisted" ? "#a86500" : "#3b5bdb"};font-size:12px;font-weight:700;margin-top:3px">${label[st] ?? st}</div></td>
+      <td style="padding:12px 0;border-top:1px solid #e3e5ea;vertical-align:top;text-align:right"><a href="${drop}" style="display:inline-block;padding:7px 11px;border:1px solid #d0d4dc;border-radius:8px;color:#c9303e;font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap">${btn}</a></td></tr>`);
+    lines.push(`${timeOnly(c.starts_at)}  ${c.name} (${label[st] ?? st})\n  ${btn}: ${drop}`);
+  }
+  const changeText = (changes ?? []).map((ch) => ch.kind === "removed" ? `${ch.class_name} on ${fmtWhen(ch.starts_at)} was cancelled.`
+    : ch.kind === "time" ? `${ch.class_name} moved: ${ch.old_value} → ${ch.new_value}.`
+    : `${ch.class_name} on ${fmtWhen(ch.starts_at)}: ${ch.kind} changed from ${ch.old_value ?? "—"} to ${ch.new_value ?? "—"}.`);
+  const first = p.full_name?.split(" ")[0];
+  const html = `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;padding:8px 4px;color:#16181d">
+    <p style="font-size:15px">${first ? `Hi ${esc(first)},` : "Hi,"} here's what you have tomorrow, <b>${esc(day)}</b>.</p>
+    ${rows.length ? `<table style="width:100%;border-collapse:collapse">${rows.join("")}</table>` : `<p style="color:#4a4f59">Nothing on your schedule for tomorrow.</p>`}
+    ${changeText.length ? `<p style="margin-top:18px;font-weight:700">Changes to your classes</p><ul style="color:#4a4f59;padding-left:18px">${changeText.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
+    <p style="margin-top:22px"><a href="${APP_URL}" style="color:#3b5bdb;font-weight:600;text-decoration:none">Open ClassClaim</a></p>
+    <p style="color:#8b909b;font-size:12px;margin-top:26px">You get this each evening you have classes the next day. <a href="${stop}" style="color:#8b909b">Stop these emails</a></p></div>`;
+  const text = `Here's what you have tomorrow, ${day}.\n\n${lines.join("\n\n") || "Nothing on your schedule for tomorrow."}` +
+    `${changeText.length ? `\n\nChanges:\n- ${changeText.join("\n- ")}` : ""}\n\nOpen ClassClaim: ${APP_URL}\nStop these emails: ${stop}`;
+  const count = classes?.length ?? 0;
+  await sendEmail(p.email, count ? `Tomorrow: ${count} class${count === 1 ? "" : "es"}` : "Your ClassClaim summary", html, text, stop);
+  return true;
+}
+
+async function digest() {
+  const now = localParts();
+  if (Number(now.hour) !== DIGEST_HOUR) return { skipped: `only sends at ${DIGEST_HOUR}:00 local` };
+  if (!RESEND_API_KEY || !EMAIL_FROM) return { skipped: "email not set up" };
+  const today = `${now.year}-${now.month}-${now.day}`;
+  const t = new Date(today + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() + 1);
+  const tomorrow = t.toISOString().slice(0, 10);
+  const { data: people } = await db.from("profiles").select("*").eq("daily_email", true)
+    .or(`last_digest_on.is.null,last_digest_on.lt.${today}`);
+  let sent = 0;
+  for (const p of people ?? []) {
+    await db.from("profiles").update({ last_digest_on: today }).eq("id", p.id); // at most once a day, even if sending fails
+    try { if (await digestFor(p, tomorrow)) sent++; } catch (e) { console.error("digest failed", p.id, e); }
+  }
+  return { sent, checked: people?.length ?? 0 };
+}
+
+// Admin: send yourself tomorrow's summary right now (for testing).
+async function digestTest(me: Profile & { is_admin: boolean; daily_email: boolean }) {
+  if (!me.is_admin) throw new HttpError(403, "Only the admin can send a test email.");
+  const now = localParts();
+  const t = new Date(`${now.year}-${now.month}-${now.day}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + 1);
+  await digestFor(me, t.toISOString().slice(0, 10), { always: true });
+  return { sent: 1, to: me.email };
+}
 
 // ---------------------------------------------------------------------------
 // sync: refresh the class list, record changes, create requests from weekly rules
@@ -633,6 +775,9 @@ Deno.serve(async (req) => {
       return json(await sync());
     }
     if (action === "start") return json(await start(body.email, body.redirect_to));
+    if (action === "digest") return json(await digest());
+    if (action === "email_peek") return json(await emailPeek(body.token));
+    if (action === "email_apply") return json(await emailApply(body.token));
 
     const me = await currentUser(req);
     switch (action) {
@@ -643,6 +788,8 @@ Deno.serve(async (req) => {
         return json(await requestClass(me, Number(body.slot_id), body.join_waitlist !== false));
       case "cancel":
         return json(await cancelClass(me, Number(body.slot_id)));
+      case "digest_test":
+        return json(await digestTest(me as Profile & { is_admin: boolean; daily_email: boolean }));
       case "decide":
         return json(await decide(me, body.id, body.approve === true, body.redirect_to));
       default:
