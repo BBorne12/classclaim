@@ -759,7 +759,7 @@ function AuthScreen({ backend }) {
   const verify = async (e) => {
     e.preventDefault();
     setState((s) => ({ ...s, verifying: true, codeError: null }));
-    try { await backend.verifyCode(email.trim(), code.replace(/\D/g, "")); }
+    try { await backend.verifyCode(email.trim(), code); }
     catch (err) { setState((s) => ({ ...s, verifying: false, codeError: /expired|invalid/i.test(err.message) ? "That code didn't work. Check it, or go back and send a new one." : err.message })); }
   };
 
@@ -768,13 +768,14 @@ function AuthScreen({ backend }) {
     body = html`
       <div class="auth-icon good"><${Icon} name="check" size=${26} /></div>
       <h1>Check your email</h1>
-      <p>We sent a sign-in email to <b>${email.trim()}</b>. Type the code from it here, or tap its link on this device. Either way, this device stays signed in from then on.</p>
+      <p>We sent a sign-in email to <b>${email.trim()}</b>. Enter the 6-digit code from it here, or tap its link on this device. Either way, this device stays signed in from then on.</p>
       <form onSubmit=${verify} class="form">
-        <label>Code from the email
-          <input class="code-input" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="12" required
-            placeholder="123456" value=${code} onInput=${(e) => setCode(e.target.value)} /></label>
+        <label>6-digit code
+          <input class="code-input" type="text" inputmode="numeric" autocomplete="one-time-code" required
+            placeholder="••••••" value=${code}
+            onInput=${(e) => { const d = e.target.value.replace(/\D/g, "").slice(0, 10); e.target.value = d; setCode(d); }} /></label>
         ${state.codeError && html`<div class="form-error">${state.codeError}</div>`}
-        <button class="btn btn-primary btn-block" disabled=${state.verifying || code.replace(/\D/g, "").length < 6}>
+        <button class="btn btn-primary btn-block" disabled=${state.verifying || code.length < 6}>
           ${state.verifying ? "Signing in…" : "Sign in"}</button>
       </form>
       <p class="fine">It can take a minute to arrive. Check spam if you don't see it.</p>
