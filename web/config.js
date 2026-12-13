@@ -6,6 +6,9 @@ window.CLASSCLAIM_CONFIG = {
   scheduleName: "Monon Community Center · Group Fitness",
   scheduleUrl: "https://www.supersaas.com/schedule/Monon_Community_Center/Group_Fitness_Schedule",
   timeZone: "America/Indiana/Indianapolis",
+  // Venmo username (without the @) for the optional "Support ClassClaim" item in the account menu.
+  // Leave empty to hide it.
+  venmoUser: "",
   // Color groups used by the schedule (the number SuperSaaS gives each class).
   formats: {
     1: { label: "Cardio", color: "#e5484d" },

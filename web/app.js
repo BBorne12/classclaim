@@ -106,7 +106,25 @@ const ICONS = {
   close: "M6 6l12 12M18 6L6 18",
   sun: "M12 17a5 5 0 100-10 5 5 0 000 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4",
   moon: "M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z",
+  heart: "M12 20.5s-7.5-4.6-9.3-9.4C1.4 7.6 3.6 4 7.2 4c2 0 3.6 1.1 4.8 2.8C13.2 5.1 14.8 4 16.8 4c3.6 0 5.8 3.6 4.5 7.1-1.8 4.8-9.3 9.4-9.3 9.4z",
 };
+
+// Optional support, only ever opened from the account menu.
+function SupportDialog({ onClose }) {
+  const user = CFG.venmoUser;
+  const venmo = `https://venmo.com/?txn=pay&recipients=${encodeURIComponent(user)}&note=${encodeURIComponent("ClassClaim")}`;
+  return html`
+    <div class="scrim" onClick=${onClose}></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="support-title">
+      <button class="icon-btn dialog-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
+      <div class="auth-icon heart"><${Icon} name="heart" size=${24} /></div>
+      <h2 id="support-title">Support ClassClaim</h2>
+      <p>ClassClaim is free to use, and it always will be. If it's saved you a spot or two and you'd like to help with hosting and upkeep, contributions are welcome but never expected.</p>
+      <p>Thank you!</p>
+      <a class="btn btn-venmo btn-block" href=${venmo} target="_blank" rel="noopener">Send with Venmo</a>
+      <p class="fine center">Opens Venmo to @${user}.</p>
+    </div>`;
+}
 
 // Light/dark: follows the device until the member picks one; the choice is kept on this device.
 const THEME_KEY = "classclaim-theme";
@@ -677,6 +695,7 @@ function App({ backend }) {
   const [openSlot, setOpenSlot] = useState(null);
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [support, setSupport] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [now, setNow] = useState(new Date());
   const [filters, setFilters] = useState({ q: "", formats: new Set(), mine: false });
@@ -800,6 +819,7 @@ function App({ backend }) {
             <button class="menu-item" onClick=${() => { setMenu(false); run(() => backend.link(), "Synced with SuperSaaS."); }}>
               <${Icon} name="refresh" />Refresh my bookings</button>
             <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
+            ${CFG.venmoUser && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
             <button class="menu-item" onClick=${() => backend.signOut()}><${Icon} name="close" />${backend.mode === "demo" ? "Reset demo" : "Sign out"}</button>
           </div>`}
       </div>
@@ -819,6 +839,7 @@ function App({ backend }) {
 
     ${openSlot && html`<${ClassPanel} c=${data.classBySlot.get(openSlot)} data=${data} now=${now} busy=${busy}
         actions=${actions} onClose=${() => setOpenSlot(null)} />`}
+    ${support && html`<${SupportDialog} onClose=${() => setSupport(false)} />`}
     <${Toasts} toasts=${toasts} />`;
 }
 
