@@ -562,7 +562,29 @@ function ChangesView({ data, onOpen }) {
 // ---------------------------------------------------------------------------
 // Requests (admin only) and inviting friends (everyone)
 
-function RequestsView({ backend, toast, onChange }) {
+function AdminSettings({ backend, settings, run, busy }) {
+  const live = backend.mode !== "demo";
+  return html`
+    <div class="admin-settings">
+      <h2>Settings</h2>
+      <ul class="list list-compact">
+        <li>
+          <div class="list-main"><b>Show "Support ClassClaim"</b><span>Adds the Venmo support item to everyone's account menu.</span></div>
+          <label class="switch"><input type="checkbox" checked=${!!settings?.show_support} disabled=${busy}
+            onChange=${(e) => run(() => backend.setShowSupport(e.target.checked), e.target.checked ? "Support item is now showing." : "Support item hidden.")} /><span></span></label>
+        </li>
+        ${CFG.emailNotices && html`<li>
+          <div class="list-main"><b>Test emails</b><span>Send yourself today's morning or tomorrow's evening summary now.</span></div>
+          <div class="request-actions">
+            <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.sendTestDigest("morning"), (r) => `Morning test sent to ${r.to}.`)}>Morning</button>
+            <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.sendTestDigest("evening"), (r) => `Evening test sent to ${r.to}.`)}>Evening</button>
+          </div>
+        </li>`}
+      </ul>
+    </div>`;
+}
+
+function RequestsView({ backend, toast, onChange, settings, run, busy }) {
   const [list, setList] = useState(null);
   const [members, setMembers] = useState([]);
   const [busyId, setBusyId] = useState(null);
@@ -587,7 +609,8 @@ function RequestsView({ backend, toast, onChange }) {
   return html`
     <section class="admin">
       <div class="plan-col">
-        <h2>Waiting for approval</h2>
+        <${AdminSettings} backend=${backend} settings=${settings} run=${run} busy=${busy} />
+        <h2 class="mt">Waiting for approval</h2>
         <p class="lede">These people entered their email and were found on the Monon class site. Approving emails them a sign-in link.</p>
         ${pending.length === 0 && html`<div class="empty">No one is waiting right now.</div>`}
         <ul class="list">
@@ -680,16 +703,17 @@ function EmailAction({ backend, token, signedIn }) {
   if (state.step === "loading") body = html`<div class="loading" style="min-height:120px"><div class="spinner"></div></div>`;
   else if (state.step === "error") body = html`<h1>Link not available</h1><p>${state.message}</p>${home}`;
   else if (state.step === "done") {
-    body = i.action === "stop"
+    body = i.action === "stop" || i.action === "stop_morning"
       ? html`<div class="auth-icon good"><${Icon} name="check" size=${26} /></div><h1>Emails stopped</h1>
-          <p>You won't get the evening summary anymore. You can turn it back on any time from the menu in ClassClaim.</p>${home}`
+          <p>You won't get the ${i.action === "stop" ? "evening" : "morning"} summary anymore. You can turn it back on any time from the menu in ClassClaim.</p>${home}`
       : html`<div class="auth-icon good"><${Icon} name="check" size=${26} /></div>
           <h1>${state.result?.status === "skipped" ? "Skipped" : "Spot released"}</h1>
           <p>${state.result?.status === "skipped" ? html`ClassClaim won't book <b>${i.name}</b> on ${i.when}.`
             : html`You're no longer signed up for <b>${i.name}</b> on ${i.when}. Thanks for freeing up the spot!`}</p>${home}`;
-  } else if (i.action === "stop") {
-    body = html`<h1>Stop evening emails?</h1>
-      <p>${i.already ? "The evening summary is already off for " : "This turns off the evening summary for "}<b>${i.email}</b>.</p>
+  } else if (i.action === "stop" || i.action === "stop_morning") {
+    const which = i.action === "stop" ? "evening" : "morning";
+    body = html`<h1>Stop ${which} emails?</h1>
+      <p>${i.already ? `The ${which} summary is already off for ` : `This turns off the ${which} summary for `}<b>${i.email}</b>.</p>
       ${state.error && html`<div class="form-error">${state.error}</div>`}
       ${!i.already && html`<button class="btn btn-primary btn-block" disabled=${state.step === "busy"} onClick=${confirmIt}>${state.step === "busy" ? "One moment…" : "Stop emails"}</button>`}
       ${home}`;
@@ -939,7 +963,7 @@ function App({ backend }) {
   if (!data) return html`<div class="loading"><div class="spinner"></div></div>`;
 
   const tabs = [["schedule", "Schedule"], ["plan", "My classes"], ["changes", "Changes"], ["invite", "Invite"],
-    ...(data.profile.is_admin ? [["requests", "Requests"]] : [])];
+    ...(data.profile.is_admin ? [["requests", "Admin"]] : [])];
   const pendingCount = data.pending?.length ?? 0;
   const myCount = data.requests.filter((r) => r.cls && new Date(r.cls.starts_at) > now && ["booked", "waitlisted", "scheduled"].includes(r.status)).length;
   const st = data.status;
@@ -968,11 +992,12 @@ function App({ backend }) {
             ${CFG.emailNotices && html`<label class="menu-item"><${Icon} name="bell" />Evening email summary
               <span class="switch sm"><input type="checkbox" checked=${data.profile.daily_email}
                 onChange=${(e) => run(() => backend.setDailyEmail(data.profile.id, e.target.checked), e.target.checked ? "You'll get tomorrow's classes each evening." : "Evening emails turned off.")} /><span></span></span></label>`}
-            ${CFG.emailNotices && data.profile.is_admin && backend.mode !== "demo" && html`<button class="menu-item" onClick=${() => { setMenu(false); run(() => backend.sendTestDigest(), (r) => `Test summary sent to ${r.to}.`); }}>
-              <${Icon} name="bell" />Send me a test summary</button>`}
+            ${CFG.emailNotices && html`<label class="menu-item"><${Icon} name="sun" />Morning email summary
+              <span class="switch sm"><input type="checkbox" checked=${!!data.profile.morning_email}
+                onChange=${(e) => run(() => backend.setMorningEmail(data.profile.id, e.target.checked), e.target.checked ? "You'll get the day's classes each morning at 5 AM." : "Morning emails turned off.")} /><span></span></span></label>`}
             ${!installer.hidden && html`<button class="menu-item" onClick=${() => { setMenu(false); installer.install(() => setInstallHelp(true)); }}><${Icon} name="download" />Install as an app</button>`}
             <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
-            ${CFG.venmoUser && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
+            ${CFG.venmoUser && data.settings?.show_support && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
             <button class="menu-item" onClick=${() => backend.signOut()}><${Icon} name="close" />${backend.mode === "demo" ? "Reset demo" : "Sign out"}</button>
             <p class="menu-note">${DISCLAIMER}</p>
           </div>`}
@@ -986,7 +1011,7 @@ function App({ backend }) {
       </div>`}
       ${page === "plan" ? html`<${PlanView} data=${data} now=${now} onOpen=${setOpenSlot} actions=${actions} busy=${busy} />`
         : page === "changes" ? html`<${ChangesView} data=${data} onOpen=${setOpenSlot} />`
-        : page === "requests" && data.profile.is_admin ? html`<${RequestsView} backend=${backend} toast=${toast} onChange=${reload} />`
+        : page === "requests" && data.profile.is_admin ? html`<${RequestsView} backend=${backend} toast=${toast} onChange=${reload} settings=${data.settings} run=${run} busy=${busy} />`
         : page === "invite" ? html`<${InviteView} data=${data} toast=${toast} />`
         : html`<${ScheduleView} data=${data} now=${now} onOpen=${setOpenSlot} filters=${filters} setFilters=${setFilters} />`}
     </main>

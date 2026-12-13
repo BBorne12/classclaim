@@ -65,7 +65,7 @@ export async function createBackend(cfg) {
       const { data: { user } } = await sb.auth.getUser();
       const since = new Date(Date.now() - 8 * 86400e3).toISOString();
       const changesSince = new Date(Date.now() - 30 * 86400e3).toISOString();
-      const [profile, classes, requests, rules, changes, status, pending] = await Promise.all([
+      const [profile, classes, requests, rules, changes, status, pending, settings] = await Promise.all([
         q(sb.from("profiles").select("*").eq("id", user.id).single()),
         fetchAll(() => sb.from("classes").select("*").gte("starts_at", since).order("starts_at").order("slot_id")),
         fetchAll(() => sb.from("requests").select("*").eq("user_id", user.id).order("created_at")),
@@ -75,14 +75,17 @@ export async function createBackend(cfg) {
         q(sb.from("site_status").select("*").maybeSingle()),
         // Only the admin can see these; for everyone else this is empty.
         q(sb.from("access_requests").select("id").eq("status", "pending")),
+        q(sb.from("app_settings").select("*").maybeSingle()),
       ]);
-      return { profile, classes, requests, rules, changes, status, pending };
+      return { profile, classes, requests, rules, changes, status, pending, settings: settings ?? {} };
     },
 
     link: () => call("link"),
     syncNow: () => call("sync"),
     setDailyEmail: (id, value) => q(sb.from("profiles").update({ daily_email: value }).eq("id", id)),
-    sendTestDigest: () => call("digest_test"),
+    setMorningEmail: (id, value) => q(sb.from("profiles").update({ morning_email: value }).eq("id", id)),
+    setShowSupport: (value) => q(sb.from("app_settings").update({ show_support: value, updated_at: new Date().toISOString() }).eq("id", 1)),
+    sendTestDigest: (kind = "evening") => call("digest_test", { kind }),
     emailPeek: (token) => call("email_peek", { token }),
     emailApply: (token) => call("email_apply", { token }),
     requestClass: (slot_id, join_waitlist) => call("request", { slot_id, join_waitlist }),
@@ -134,7 +137,7 @@ function createDemoBackend() {
     const sample = (i) => upcoming[Math.min(i, upcoming.length - 1)];
     data = {
       classes,
-      profile: { id: "demo", email: "you@example.com", full_name: "Demo Member", is_admin: false, daily_email: true, notify_email: true, linked_at: now().toISOString() },
+      profile: { id: "demo", email: "you@example.com", full_name: "Demo Member", is_admin: new URLSearchParams(location.search).get("demo") === "admin", daily_email: true, morning_email: false, notify_email: true, linked_at: now().toISOString() },
       requests: saved?.requests ?? [],
       rules: saved?.rules ?? [],
       access: [
@@ -194,7 +197,7 @@ function createDemoBackend() {
       }
       save();
       return clone({ profile: data.profile, classes: data.classes, requests: data.requests, rules: data.rules, changes: data.changes, status: data.status,
-        pending: data.access.filter((r) => r.status === "pending") });
+        pending: data.access.filter((r) => r.status === "pending"), settings: data.settings ?? { show_support: false } });
     },
     async link() { return { full_name: data.profile.full_name, mine: [] }; },
     async syncNow() { await new Promise((r) => setTimeout(r, 600)); data.status.last_sync_at = now().toISOString(); return {}; },
@@ -247,6 +250,8 @@ function createDemoBackend() {
     },
     async setNotify(_id, value) { data.profile.notify_email = value; },
     async setDailyEmail(_id, value) { data.profile.daily_email = value; },
+    async setMorningEmail(_id, value) { data.profile.morning_email = value; },
+    async setShowSupport(value) { data.settings = { show_support: value }; },
     async emailPeek() { throw new Error("Email links don't work in the demo."); },
     async listAccessRequests() { return clone(data.access); },
     async decideRequest(id, approve) {

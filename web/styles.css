@@ -442,3 +442,7 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
   background: var(--accent-soft); color: var(--accent); }
 
 .code-input { font-size: 22px !important; letter-spacing: 0.3em; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* Admin settings */
+.admin-settings .list li { align-items: center; }
+.admin-settings .list-main span { white-space: normal; }

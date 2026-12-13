@@ -297,7 +297,7 @@ let linkKey: Promise<CryptoKey> | null = null;
 const getLinkKey = () => linkKey ??= crypto.subtle.importKey("raw", enc.encode("classclaim-email-links:" + SERVICE_KEY),
   { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 
-type LinkAction = "drop" | "stop";
+type LinkAction = "drop" | "stop" | "stop_morning";
 async function makeToken(u: string, a: LinkAction, s: number | null, expires: number) {
   const body = b64url(enc.encode(JSON.stringify({ u, a, s, x: Math.floor(expires / 1000) })));
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await getLinkKey(), enc.encode(body)));
@@ -319,6 +319,7 @@ async function readToken(token: unknown) {
 async function emailPeek(token: unknown) {
   const t = await readToken(token);
   if (t.a === "stop") return { action: "stop", email: t.who.email, already: !t.who.daily_email };
+  if (t.a === "stop_morning") return { action: "stop_morning", email: t.who.email, already: !(t.who as { morning_email?: boolean }).morning_email };
   const [{ data: c }, { data: r }] = await Promise.all([
     db.from("classes").select("name,starts_at,instructor,room").eq("slot_id", t.s!).maybeSingle(),
     db.from("requests").select("status").eq("user_id", t.u).eq("slot_id", t.s!).maybeSingle(),
@@ -329,8 +330,8 @@ async function emailPeek(token: unknown) {
 
 async function emailApply(token: unknown) {
   const t = await readToken(token);
-  if (t.a === "stop") {
-    await db.from("profiles").update({ daily_email: false }).eq("id", t.u);
+  if (t.a === "stop" || t.a === "stop_morning") {
+    await db.from("profiles").update(t.a === "stop" ? { daily_email: false } : { morning_email: false }).eq("id", t.u);
     return { done: "stopped" };
   }
   return await cancelClass(t.who, t.s!);
@@ -340,7 +341,8 @@ async function emailApply(token: unknown) {
 // Evening summary: tomorrow's classes, each with a button to drop it.
 
 const TZ = Deno.env.get("SCHEDULE_TZ") ?? "America/Indiana/Indianapolis";
-const DIGEST_HOUR = 19; // 7 PM local
+const DIGEST_HOUR = 19; // 7 PM local: tomorrow's classes
+const MORNING_HOUR = 5; // 5 AM local (earliest classes start 5:30): today's classes
 const localParts = (d = new Date()) => Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
   timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23",
 }).formatToParts(d).map((p) => [p.type, p.value]));
@@ -357,7 +359,10 @@ async function sendEmail(to: string, subject: string, html: string, text: string
   if (!res.ok) throw new HttpError(502, `Email failed: ${await res.text()}`);
 }
 
-async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string, opts: { always?: boolean } = {}) {
+type Kind = "evening" | "morning";
+async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string, opts: { always?: boolean; kind?: Kind } = {}) {
+  const morning = opts.kind === "morning";
+  const when = morning ? "today" : "tomorrow";
   // Pick up anything booked directly on the class site first.
   await linkAccount(p).catch(() => null);
   const { data: reqs } = await db.from("requests").select("slot_id,status").eq("user_id", p.id)
@@ -373,7 +378,7 @@ async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string
   const statusOf = new Map((reqs ?? []).map((r) => [r.slot_id, r.status]));
   const label: Record<string, string> = { booked: "Booked", waitlisted: "Waitlisted", scheduled: "Will auto-book", in_progress: "Booking now" };
   const day = new Date(tomorrow + "T12:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" });
-  const stop = `${APP_URL}#/email/${await makeToken(p.id, "stop", null, Date.now() + 120 * 86400e3)}`;
+  const stop = `${APP_URL}#/email/${await makeToken(p.id, morning ? "stop_morning" : "stop", null, Date.now() + 120 * 86400e3)}`;
   const rows: string[] = [], lines: string[] = [];
   for (const c of classes ?? []) {
     const st = statusOf.get(c.slot_id) ?? "booked";
@@ -394,42 +399,48 @@ async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string
     <table role="presentation" style="border-collapse:collapse;margin:0 0 14px"><tr>
       <td style="padding:0 10px 0 0;vertical-align:middle"><a href="${APP_URL}"><img src="${APP_URL.replace(/\/?$/, "/")}icons/icon-192.png" width="36" height="36" alt="ClassClaim" style="display:block;border:0;border-radius:8px" /></a></td>
       <td style="vertical-align:middle;font-size:18px;font-weight:700;color:#16181d">ClassClaim</td></tr></table>
-    <p style="font-size:15px">${first ? `Hi ${esc(first)},` : "Hi,"} here's what you have tomorrow, <b>${esc(day)}</b>.</p>
-    ${rows.length ? `<table style="width:100%;border-collapse:collapse">${rows.join("")}</table>` : `<p style="color:#4a4f59">Nothing on your schedule for tomorrow.</p>`}
+    <p style="font-size:15px">${first ? `Hi ${esc(first)},` : "Hi,"} here's what you have ${when}, <b>${esc(day)}</b>.</p>
+    ${rows.length ? `<table style="width:100%;border-collapse:collapse">${rows.join("")}</table>` : `<p style="color:#4a4f59">Nothing on your schedule for ${when}.</p>`}
     ${changeText.length ? `<p style="margin-top:18px;font-weight:700">Changes to your classes</p><ul style="color:#4a4f59;padding-left:18px">${changeText.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
     <p style="margin-top:22px"><a href="${APP_URL}" style="color:#3b5bdb;font-weight:600;text-decoration:none">Open ClassClaim</a></p>
-    <p style="color:#8b909b;font-size:12px;margin-top:26px">You get this each evening you have classes the next day. <a href="${stop}" style="color:#8b909b">Stop these emails</a></p></div>`;
-  const text = `Here's what you have tomorrow, ${day}.\n\n${lines.join("\n\n") || "Nothing on your schedule for tomorrow."}` +
+    <p style="color:#8b909b;font-size:12px;margin-top:26px">${morning ? "You get this each morning you have classes that day." : "You get this each evening you have classes the next day."} <a href="${stop}" style="color:#8b909b">Stop these emails</a></p></div>`;
+  const text = `Here's what you have ${when}, ${day}.\n\n${lines.join("\n\n") || `Nothing on your schedule for ${when}.`}` +
     `${changeText.length ? `\n\nChanges:\n- ${changeText.join("\n- ")}` : ""}\n\nOpen ClassClaim: ${APP_URL}\nStop these emails: ${stop}`;
   const count = classes?.length ?? 0;
-  await sendEmail(p.email, count ? `Tomorrow: ${count} class${count === 1 ? "" : "es"}` : "Your ClassClaim summary", html, text, stop);
+  await sendEmail(p.email, count ? `${morning ? "Today" : "Tomorrow"}: ${count} class${count === 1 ? "" : "es"}` : "Your ClassClaim summary", html, text, stop);
   return true;
 }
 
-async function digest() {
+const localDay = (offset = 0) => {
   const now = localParts();
-  if (Number(now.hour) !== DIGEST_HOUR) return { skipped: `only sends at ${DIGEST_HOUR}:00 local` };
+  const t = new Date(`${now.year}-${now.month}-${now.day}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + offset);
+  return t.toISOString().slice(0, 10);
+};
+
+async function digest() {
+  const hour = Number(localParts().hour);
+  const kind: Kind | null = hour === DIGEST_HOUR ? "evening" : hour === MORNING_HOUR ? "morning" : null;
+  if (!kind) return { skipped: `only sends at ${MORNING_HOUR}:00 and ${DIGEST_HOUR}:00 local` };
   if (!RESEND_API_KEY || !EMAIL_FROM) return { skipped: "email not set up" };
-  const today = `${now.year}-${now.month}-${now.day}`;
-  const t = new Date(today + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() + 1);
-  const tomorrow = t.toISOString().slice(0, 10);
-  const { data: people } = await db.from("profiles").select("*").eq("daily_email", true)
-    .or(`last_digest_on.is.null,last_digest_on.lt.${today}`);
+  const today = localDay(0);
+  const day = kind === "morning" ? today : localDay(1);
+  const [flag, last] = kind === "morning" ? ["morning_email", "last_morning_on"] : ["daily_email", "last_digest_on"];
+  const { data: people } = await db.from("profiles").select("*").eq(flag, true)
+    .or(`${last}.is.null,${last}.lt.${today}`);
   let sent = 0;
   for (const p of people ?? []) {
-    await db.from("profiles").update({ last_digest_on: today }).eq("id", p.id); // at most once a day, even if sending fails
-    try { if (await digestFor(p, tomorrow)) sent++; } catch (e) { console.error("digest failed", p.id, e); }
+    await db.from("profiles").update({ [last]: today }).eq("id", p.id); // at most once a day, even if sending fails
+    try { if (await digestFor(p, day, { kind })) sent++; } catch (e) { console.error("digest failed", kind, p.id, e); }
   }
-  return { sent, checked: people?.length ?? 0 };
+  return { kind, sent, checked: people?.length ?? 0 };
 }
 
 // Admin: send yourself tomorrow's summary right now (for testing).
-async function digestTest(me: Profile & { is_admin: boolean; daily_email: boolean }) {
+async function digestTest(me: Profile & { is_admin: boolean; daily_email: boolean }, kind: unknown) {
   if (!me.is_admin) throw new HttpError(403, "Only the admin can send a test email.");
-  const now = localParts();
-  const t = new Date(`${now.year}-${now.month}-${now.day}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + 1);
-  await digestFor(me, t.toISOString().slice(0, 10), { always: true });
-  return { sent: 1, to: me.email };
+  const k: Kind = kind === "morning" ? "morning" : "evening";
+  await digestFor(me, localDay(k === "morning" ? 0 : 1), { always: true, kind: k });
+  return { sent: 1, to: me.email, kind: k };
 }
 
 // ---------------------------------------------------------------------------
@@ -792,7 +803,7 @@ Deno.serve(async (req) => {
       case "cancel":
         return json(await cancelClass(me, Number(body.slot_id)));
       case "digest_test":
-        return json(await digestTest(me as Profile & { is_admin: boolean; daily_email: boolean }));
+        return json(await digestTest(me as Profile & { is_admin: boolean; daily_email: boolean }, body.kind));
       case "decide":
         return json(await decide(me, body.id, body.approve === true, body.redirect_to));
       default:
