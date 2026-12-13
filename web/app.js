@@ -444,6 +444,7 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
       <div class="status-box good">
         <b>${state === "booked" ? "You're booked." : "You're on the waitlist."}</b>
         <span>${req?.message || ""}</span>
+        ${state === "waitlisted" && data.aheadBySlot.has(c.slot_id) && html`<span class="fine">${aheadText(data.aheadBySlot.get(c.slot_id))}${c.waitlist ? ` ${c.waitlist} waiting in total.` : ""}${" People who joined on the class site directly aren't counted."}</span>`}
       </div>
       <button class="btn btn-danger" disabled=${busy} onClick=${() => confirm(`Cancel your spot in ${c.name}?`) && actions.cancel(c)}>
         ${state === "booked" ? "Cancel my spot" : "Leave the waitlist"}</button>`;
@@ -500,6 +501,11 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
 // ---------------------------------------------------------------------------
 // My plan
 
+// Waitlist position among ClassClaim members only (others on the class site can't be seen).
+const aheadText = (n) => n === 0 ? "You're the first ClassClaim member on this waitlist."
+  : `${n} ClassClaim member${n === 1 ? " is" : "s are"} ahead of you on this waitlist.`;
+const aheadShort = (n) => n === 0 ? "First ClassClaim member" : `${n} ClassClaim member${n === 1 ? "" : "s"} ahead`;
+
 function PlanView({ data, now, onOpen, actions, busy }) {
   const upcoming = data.requests
     .filter((r) => r.cls && new Date(r.cls.starts_at) > now && ["scheduled", "in_progress", "booked", "waitlisted"].includes(r.status))
@@ -551,6 +557,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
               <div class="list-status">
                 <${Pill} status=${r.status} />
                 ${r.status === "scheduled" && html`<span class="fine">${opensLabel(r.cls.opens_at, now)}</span>`}
+                ${r.status === "waitlisted" && data.aheadBySlot.has(r.slot_id) && html`<span class="fine">${aheadShort(data.aheadBySlot.get(r.slot_id))}</span>`}
               </div>
             </li>`)}
         </ul>
@@ -980,6 +987,7 @@ function App({ backend }) {
       requests,
       classBySlot,
       reqBySlot: new Map(requests.map((r) => [r.slot_id, r])),
+      aheadBySlot: new Map((raw.ahead ?? []).map((a) => [a.slot_id, a.ahead])),
       ruleByKey: new Map(raw.rules.map((r) => [ruleKey(r.class_name, r.weekday, r.local_time), r])),
     };
   }, [raw]);

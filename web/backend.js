@@ -65,7 +65,7 @@ export async function createBackend(cfg) {
       const { data: { user } } = await sb.auth.getUser();
       const since = new Date(Date.now() - 8 * 86400e3).toISOString();
       const changesSince = new Date(Date.now() - 30 * 86400e3).toISOString();
-      const [profile, classes, requests, rules, changes, status, pending, settings] = await Promise.all([
+      const [profile, classes, requests, rules, changes, status, pending, settings, ahead] = await Promise.all([
         q(sb.from("profiles").select("*").eq("id", user.id).single()),
         fetchAll(() => sb.from("classes").select("*").gte("starts_at", since).order("starts_at").order("slot_id")),
         fetchAll(() => sb.from("requests").select("*").eq("user_id", user.id).order("created_at")),
@@ -76,8 +76,10 @@ export async function createBackend(cfg) {
         // Only the admin can see these; for everyone else this is empty.
         q(sb.from("access_requests").select("id").eq("status", "pending")),
         q(sb.from("app_settings").select("*").maybeSingle()),
+        // How many ClassClaim members are ahead of you on each waitlist (extra info; never blocks loading).
+        q(sb.rpc("waitlist_ahead")).catch(() => []),
       ]);
-      return { profile, classes, requests, rules, changes, status, pending, settings: settings ?? {} };
+      return { profile, classes, requests, rules, changes, status, pending, settings: settings ?? {}, ahead: ahead ?? [] };
     },
 
     link: () => call("link"),
@@ -201,7 +203,8 @@ function createDemoBackend() {
       }
       save();
       return clone({ profile: data.profile, classes: data.classes, requests: data.requests, rules: data.rules, changes: data.changes, status: data.status,
-        pending: data.access.filter((r) => r.status === "pending"), settings: data.settings ?? { show_support: false } });
+        pending: data.access.filter((r) => r.status === "pending"), settings: data.settings ?? { show_support: false },
+        ahead: data.requests.filter((r) => r.status === "waitlisted").map((r) => ({ slot_id: r.slot_id, ahead: r.slot_id % 3 })) });
     },
     async link() { return { full_name: data.profile.full_name, mine: [] }; },
     async syncNow() { await new Promise((r) => setTimeout(r, 600)); data.status.last_sync_at = now().toISOString(); return {}; },
