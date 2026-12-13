@@ -793,9 +793,11 @@ function AuthScreen({ backend }) {
     </div>`;
 }
 
-const logo = html`<svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
-  <rect width="32" height="32" rx="9" fill="var(--accent)" />
-  <path d="M9 16.5l4.5 4.5L23 11" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+const logo = html`<svg viewBox="0 0 100 100" width="28" height="28" aria-hidden="true">
+  <rect width="100" height="100" rx="22" fill="var(--accent)" />
+  <path d="M67.6 26.8A30 30 0 1 0 67.6 73.2" fill="none" stroke="#fff" stroke-width="8.5" stroke-linecap="round" />
+  <path d="M60.5 38.6A15.5 15.5 0 1 0 60.5 61.4" fill="none" stroke="#fff" stroke-width="8.5" stroke-linecap="round" opacity=".55" />
+  <path d="M55 51l8 8L84 32" fill="none" stroke="#fff" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" />
 </svg>`;
 
 // ---------------------------------------------------------------------------
