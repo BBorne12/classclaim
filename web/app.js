@@ -445,6 +445,7 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
     action = html`
       <div class="status-box good">
         <b>${state === "booked" ? "You're booked." : "You're on the waitlist."}</b>
+        ${req?.stand_in_for && html`<span>Booked in place of your weekly ${req.stand_in_for}: same time and room, listed under a different name.</span>`}
         <span>${req?.message || ""}</span>
         ${state === "waitlisted" && data.aheadBySlot.has(c.slot_id) && html`<span class="fine">${aheadText(data.aheadBySlot.get(c.slot_id))}${c.waitlist ? ` ${c.waitlist} waiting in total.` : ""}${" People who joined on the class site directly aren't counted."}</span>`}
       </div>
@@ -452,7 +453,8 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
         ${state === "booked" ? "Cancel my spot" : "Leave the waitlist"}</button>`;
   } else if (state === "scheduled") {
     action = html`
-      <div class="status-box info"><b>Auto-book is on.</b><span>We'll book this the moment it opens: ${opens}.</span></div>
+      <div class="status-box info"><b>Auto-book is on.</b><span>We'll book this the moment it opens: ${opens}.</span>
+        ${req?.stand_in_for && html`<span>It's in place of your weekly ${req.stand_in_for}: same time and room, listed under a different name this week.</span>`}</div>
       <button class="btn btn-ghost" disabled=${busy} onClick=${() => actions.cancel(c)}>Don't auto-book this one</button>`;
   } else if (state === "in_progress") {
     action = html`<div class="status-box info"><b>Booking now…</b><span>This usually takes a few seconds.</span></div>`;
@@ -565,8 +567,10 @@ function PlanView({ data, now, onOpen, actions, busy }) {
     .sort((a, b) => (b.completed_at || b.created_at || "").localeCompare(a.completed_at || a.created_at || ""))
     .slice(0, 40);
 
+  // The rule's next class: one by its name, or a stand-in it booked (same time and room, renamed that week).
   const nextFor = (rule) => data.classes.find((c) => !c.removed_at && new Date(c.starts_at) > now &&
-    ruleKey(c.name, c.weekday, c.local_time) === ruleKey(rule.class_name, rule.weekday, rule.local_time));
+    (ruleKey(c.name, c.weekday, c.local_time) === ruleKey(rule.class_name, rule.weekday, rule.local_time) ||
+     data.reqBySlot.get(c.slot_id)?.rule_id === rule.id));
 
   return html`
     <section class="plan">
@@ -593,7 +597,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
                 <b>${r.class_name}</b>
                 <span>${DAYS[r.weekday]}s · ${hhmmLabel(r.local_time)}</span>
                 ${next
-                  ? html`<span class="fine">Next: ${fDay.format(new Date(next.starts_at))} · ${STATUS[classState(next, data.reqBySlot.get(next.slot_id), now)]?.label || opensLabel(next.opens_at, now)}</span>`
+                  ? html`<span class="fine">Next: ${fDay.format(new Date(next.starts_at))}${next.name.toLowerCase() !== r.class_name.toLowerCase() ? ` · listed as ${next.name}` : ""} · ${STATUS[classState(next, data.reqBySlot.get(next.slot_id), now)]?.label || opensLabel(next.opens_at, now)}</span>`
                   : html`<span class="warn-text"><${Icon} name="alert" size=${13} />Not on the upcoming schedule. It may have moved or been dropped.</span>`}
                 ${r.active && r.lapsed && html`<span class="warn-text"><${Icon} name="alert" size=${13} />Paused: not confirmed at the monthly check-in.</span>`}
                 ${needs && html`<span class="warn-text"><${Icon} name="repeat" size=${13} />Confirm by ${ck.deadline} to keep it.</span>`}
@@ -617,7 +621,8 @@ function PlanView({ data, now, onOpen, actions, busy }) {
           ${upcoming.map((r) => html`
             <li key=${r.id} onClick=${() => onOpen(r.slot_id)} style=${{ "--fc": fmtInfo(r.cls.format).color }}>
               <div class="list-when"><b>${fDay.format(new Date(r.cls.starts_at))}</b><span>${time(r.cls.starts_at)}</span></div>
-              <div class="list-main"><b>${r.cls.name}</b><span>${[r.cls.instructor, r.cls.room].filter(Boolean).join(" · ")}</span></div>
+              <div class="list-main"><b>${r.cls.name}</b><span>${[r.cls.instructor, r.cls.room].filter(Boolean).join(" · ")}</span>
+                ${r.stand_in_for && html`<span class="fine">In place of your weekly ${r.stand_in_for}</span>`}</div>
               <div class="list-status">
                 <${Pill} status=${r.status} />
                 ${r.status === "scheduled" && html`<span class="fine">${opensLabel(r.cls.opens_at, now)}</span>`}

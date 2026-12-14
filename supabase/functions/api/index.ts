@@ -394,7 +394,7 @@ async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string
   const when = morning ? "today" : "tomorrow";
   // Pick up anything booked directly on the class site first.
   await linkAccount(p).catch(() => null);
-  const { data: reqs } = await db.from("requests").select("slot_id,status").eq("user_id", p.id)
+  const { data: reqs } = await db.from("requests").select("slot_id,status,stand_in_for").eq("user_id", p.id)
     .in("status", ["booked", "waitlisted", "scheduled", "in_progress"]);
   const ids = (reqs ?? []).map((r) => r.slot_id);
   const { data: classes } = await db.from("classes").select("slot_id,name,starts_at,ends_at,instructor,room,local_date,removed_at")
@@ -405,6 +405,7 @@ async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string
   if (!opts.always && !classes?.length && !changes?.length) return false;
 
   const statusOf = new Map((reqs ?? []).map((r) => [r.slot_id, r.status]));
+  const standInFor = new Map((reqs ?? []).filter((r) => r.stand_in_for).map((r) => [r.slot_id, r.stand_in_for as string]));
   const label: Record<string, string> = { booked: "Booked", waitlisted: "Waitlisted", scheduled: "Will auto-book", in_progress: "Booking now" };
   const day = new Date(tomorrow + "T12:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" });
   const stop = `${APP_URL}#/email/${await makeToken(p.id, morning ? "stop_morning" : "stop", null, Date.now() + 120 * 86400e3)}`;
@@ -416,9 +417,10 @@ async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string
     rows.push(`<tr><td style="padding:12px 0;border-top:1px solid #e3e5ea;vertical-align:top;width:84px;font-weight:700;color:#16181d">${esc(timeOnly(c.starts_at))}</td>
       <td style="padding:12px 8px;border-top:1px solid #e3e5ea;vertical-align:top"><div style="font-weight:700;color:#16181d;font-size:15px">${esc(c.name)}</div>
       <div style="color:#4a4f59;font-size:13px">${esc([c.instructor, c.room].filter(Boolean).join(" · "))}</div>
+      ${standInFor.has(c.slot_id) ? `<div style="color:#4a4f59;font-size:12px;margin-top:2px">In place of your weekly ${esc(standInFor.get(c.slot_id))} (same time and room)</div>` : ""}
       <div style="color:${st === "booked" ? "#1f8a4c" : st === "waitlisted" ? "#a86500" : "#3b5bdb"};font-size:12px;font-weight:700;margin-top:3px">${label[st] ?? st}</div></td>
       <td style="padding:12px 0;border-top:1px solid #e3e5ea;vertical-align:top;text-align:right"><a href="${drop}" style="display:inline-block;padding:7px 11px;border:1px solid #d0d4dc;border-radius:8px;color:#c9303e;font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap">${btn}</a></td></tr>`);
-    lines.push(`${timeOnly(c.starts_at)}  ${c.name} (${label[st] ?? st})\n  ${btn}: ${drop}`);
+    lines.push(`${timeOnly(c.starts_at)}  ${c.name} (${label[st] ?? st})${standInFor.has(c.slot_id) ? `, in place of your weekly ${standInFor.get(c.slot_id)}` : ""}\n  ${btn}: ${drop}`);
   }
   const changeText = (changes ?? []).map((ch) => ch.kind === "removed" ? `${ch.class_name} on ${fmtWhen(ch.starts_at)} was cancelled.`
     : ch.kind === "time" ? `${ch.class_name} moved: ${ch.old_value} → ${ch.new_value}.`
@@ -598,6 +600,28 @@ async function reminderMsg(userId: string, c: { slot_id: number; name: string; s
     url: drop, tag: `reminder-${c.slot_id}`,
     actions: [{ action: "drop", title: "Can't make it", url: drop }, { action: "ok", title: "I'm going" }],
   };
+}
+
+// A weekly class listed under another name this week (same day, time, room and category):
+// ClassClaim books it in its place and tells the member, with a one-tap skip.
+async function notifyStandIns() {
+  const { data: fresh } = await db.from("requests").update({ stand_in_notified: true })
+    .not("stand_in_for", "is", null).eq("stand_in_notified", false).in("status", ["scheduled", "in_progress", "booked", "waitlisted"])
+    .select("user_id,slot_id,status,stand_in_for");
+  if (!fresh?.length) return 0;
+  const { data: classes } = await db.from("classes").select("slot_id,name,starts_at").in("slot_id", fresh.map((r) => r.slot_id));
+  for (const r of fresh) {
+    const c = classes?.find((x) => x.slot_id === r.slot_id);
+    if (!c) continue;
+    const skip = `${APP_URL}#/email/${await makeToken(r.user_id, "drop", c.slot_id, new Date(c.starts_at).getTime())}`;
+    await pushTo(r.user_id, {
+      title: `${r.stand_in_for} is listed as ${c.name}`,
+      body: `${fmtWhen(c.starts_at)}: same time and room, so ClassClaim will book it like your weekly ${r.stand_in_for}. Not the same class? Tap to skip it.`,
+      url: skip, tag: `standin-${c.slot_id}`,
+      actions: [{ action: "skip", title: "Skip it", url: skip }, { action: "ok", title: "Keep it" }],
+    }).catch(() => 0);
+  }
+  return fresh.length;
 }
 
 const REMINDER_MINUTES = 30;
@@ -810,6 +834,7 @@ async function sync() {
   if (changes.length) await db.from("class_changes").insert(changes);
 
   const { data: created } = await db.rpc("materialize_rules");
+  await notifyStandIns().catch((e) => console.error("stand-in notices failed", e));
   await db.from("site_status").upsert({
     id: 1, last_sync_at: now, last_sync_ok: true, last_sync_error: null,
     lead_hours: page.leadHours, open_minutes: page.openTimes.slice(0, 7), class_count: fresh.length,
