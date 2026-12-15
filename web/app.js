@@ -114,6 +114,7 @@ const ICONS = {
   dots: "M12 5.5h.01M12 12h.01M12 18.5h.01",
   info: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v5M12 7.5h.01",
   pause: "M9 5v14M15 5v14",
+  chevron: "M9 6l6 6-6 6",
   heart: "M12 20.5s-7.5-4.6-9.3-9.4C1.4 7.6 3.6 4 7.2 4c2 0 3.6 1.1 4.8 2.8C13.2 5.1 14.8 4 16.8 4c3.6 0 5.8 3.6 4.5 7.1-1.8 4.8-9.3 9.4-9.3 9.4z",
 };
 
@@ -626,6 +627,8 @@ const aheadText = (n) => n === 0 ? "You're the first ClassClaim member on this w
 const aheadShort = (n) => n === 0 ? "First ClassClaim member" : `${n} ClassClaim member${n === 1 ? "" : "s"} ahead`;
 
 function PlanView({ data, now, onOpen, actions, busy }) {
+  const [weeklyOpen, setWeeklyOpenState] = useState(() => localStorage.getItem("classclaim-weekly-open") === "1");
+  const setWeeklyOpen = (v) => { setWeeklyOpenState(v); try { localStorage.setItem("classclaim-weekly-open", v ? "1" : "0"); } catch {} };
   const upcoming = data.requests
     .filter((r) => r.cls && new Date(r.cls.starts_at) > now && ["scheduled", "in_progress", "booked", "waitlisted"].includes(r.status))
     .sort((a, b) => a.cls.starts_at.localeCompare(b.cls.starts_at));
@@ -644,24 +647,79 @@ function PlanView({ data, now, onOpen, actions, busy }) {
     (ruleKey(c.name, c.weekday, c.local_time) === ruleKey(rule.class_name, rule.weekday, rule.local_time) ||
      data.reqBySlot.get(c.slot_id)?.rule_id === rule.id));
 
+  // Group what's coming up by day: Today, Tomorrow, then weekday names for this week, then dates.
+  const today = fYmd.format(now);
+  const dayDiff = (ymd) => Math.round((Date.parse(ymd + "T12:00:00Z") - Date.parse(today + "T12:00:00Z")) / 86400e3);
+  const days = [];
+  for (const r of coming) {
+    const ymd = fYmd.format(new Date(r.cls.starts_at));
+    if (days.at(-1)?.ymd !== ymd) days.push({ ymd, items: [] });
+    days.at(-1).items.push(r);
+  }
+  const dayHead = (ymd) => {
+    const n = dayDiff(ymd), d = new Date(ymd + "T12:00:00Z");
+    const md = d.toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+    const wd = DAYS[d.getUTCDay()];
+    return n === 0 ? ["Today", `${wd.slice(0, 3)}, ${md}`] : n === 1 ? ["Tomorrow", `${wd.slice(0, 3)}, ${md}`]
+      : n < 7 ? [wd, md] : [`${wd.slice(0, 3)}, ${md}`, ""];
+  };
+
+  const ck = checkinState(data, now);
+  const activeRules = data.rules.filter((r) => r.active && !r.lapsed).length;
+  const ruleTrouble = data.rules.some((r) => (r.active && r.lapsed) || !nextFor(r));
+  const weeklyCount = [
+    data.rules.length > 0 && `${data.rules.length} auto-booked${activeRules < data.rules.length ? ` (${data.rules.length - activeRules} paused)` : ""}`,
+    data.reminderRules.length > 0 && `${data.reminderRules.length} reminder${data.reminderRules.length === 1 ? "" : "s"}`,
+  ].filter(Boolean).join(" · ") || "None yet";
+
   return html`
     <section class="plan">
       <div class="plan-col">
-        <h2>Weekly auto-book</h2>
+        ${ck?.due && html`<${CheckinBanner} data=${data} now=${now} actions=${actions} busy=${busy} />`}
+        <h2>Coming up</h2>
+        ${coming.length === 0 && html`<div class="empty">Nothing booked or scheduled yet.</div>`}
+        ${days.map(({ ymd, items }) => {
+          const [head, sub] = dayHead(ymd);
+          return html`
+            <div class="day-group" key=${ymd}>
+              <h3 class="plan-day">${head}${sub && html` <span>${sub}</span>`}</h3>
+              <ul class="list">
+                ${items.map((r) => html`
+                  <li key=${r.id} onClick=${() => onOpen(r.slot_id)} style=${{ "--fc": fmtInfo(r.cls.format).color }}>
+                    <div class="list-when"><b>${time(r.cls.starts_at)}</b></div>
+                    <div class="list-main"><b>${r.cls.name}</b><span>${[r.cls.instructor, r.cls.room].filter(Boolean).join(" · ")}</span>
+                      ${r.stand_in_for && html`<span class="fine">In place of your weekly ${r.stand_in_for}</span>`}</div>
+                    <div class="list-status">
+                      <${Pill} status=${r.isReminder ? "reminder" : r.status} />
+                      ${(r.isReminder || r.status === "scheduled") && html`<span class="fine">${opensLabel(r.cls.opens_at, now)}</span>`}
+                      ${r.status === "waitlisted" && data.aheadBySlot.has(r.slot_id) && html`<span class="fine">${aheadShort(data.aheadBySlot.get(r.slot_id))}</span>`}
+                    </div>
+                  </li>`)}
+              </ul>
+            </div>`;
+        })}
+      </div>
+
+      <div class="plan-col">
+        <div class="plan-weekly ${weeklyOpen ? "is-open" : ""}">
+          <button class="weekly-toggle" aria-expanded=${weeklyOpen} onClick=${() => setWeeklyOpen(!weeklyOpen)}>
+            <span class="weekly-title"><b>Every week</b><span>${weeklyCount}</span></span>
+            ${ruleTrouble && !weeklyOpen && html`<span class="warn-text"><${Icon} name="alert" size=${14} />Needs a look</span>`}
+            <${Icon} name="chevron" size=${18} />
+          </button>
+          ${weeklyOpen && html`<div class="weekly-body">
+        <h3 class="sub-head">Auto-book</h3>
         <p class="lede">These classes are booked for you every week the moment booking opens.${!(data.profile.is_admin || data.profile.trusted) && data.rules.length > 0
           ? ((n, lim) => n > lim ? ` You have ${n}; the limit is ${lim}, so new ones can't be added until you're under it.` : ` Using ${n} of ${lim}.`)(data.rules.filter((r) => r.active).length, CFG.weeklyLimit || 6) : ""}</p>
         ${(() => {
-          const ck = checkinState(data, now);
-          if (!ck) return null;
+          if (!ck || ck.due) return null;
           if (ck.exempt) return html`<p class="fine checkin-line"><${Icon} name="check" size=${13} />${data.profile.is_admin ? "Admin" : "Trusted"} account: no monthly check-in needed.</p>`;
-          if (ck.due) return html`<${CheckinBanner} data=${data} now=${now} actions=${actions} busy=${busy} />`;
           return html`<p class="fine checkin-line"><${Icon} name="check" size=${13} />Checked in.${ck.next ? ` Next check-in ${fDay.format(ck.next)} (in ${Math.max(1, Math.ceil((ck.next - now) / 86400e3))} days).` : ""}${data.profile.confirm_email === false && html` Email reminders are off. <a href="#/plan" onClick=${(e) => { e.preventDefault(); actions.setConfirmEmail(true); }}>Turn on</a>`}</p>`;
         })()}
         ${data.rules.length === 0 && html`<div class="empty">No weekly classes yet. Open any class on the schedule and choose <b>Every week</b>.</div>`}
         ${data.rules.map((r) => {
           const next = nextFor(r);
           const f = fmtInfo(next?.format);
-          const ck = checkinState(data, now);
           const needs = ck?.due && ck.pendingIds.has(r.id);
           return html`
             <div class="rule ${r.active && !r.lapsed ? "" : "is-paused"}" key=${r.id} style=${{ "--fc": f.color }}>
@@ -685,7 +743,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
             </div>`;
         })}
         ${data.reminderRules.length > 0 && html`
-          <h2 class="mt">Weekly reminders</h2>
+          <h3 class="sub-head mt">Reminders</h3>
           <p class="lede">You get a notification the moment booking opens, with a button to book. These don't count toward your weekly limit.</p>
           ${data.reminderRules.map((r) => {
             const next = data.classes.find((c) => !c.removed_at && new Date(c.opens_at) > now &&
@@ -703,24 +761,8 @@ function PlanView({ data, now, onOpen, actions, busy }) {
                 </div>
               </div>`;
           })}`}
-      </div>
-
-      <div class="plan-col">
-        <h2>Coming up</h2>
-        ${coming.length === 0 && html`<div class="empty">Nothing booked or scheduled yet.</div>`}
-        <ul class="list">
-          ${coming.map((r) => html`
-            <li key=${r.id} onClick=${() => onOpen(r.slot_id)} style=${{ "--fc": fmtInfo(r.cls.format).color }}>
-              <div class="list-when"><b>${fDay.format(new Date(r.cls.starts_at))}</b><span>${time(r.cls.starts_at)}</span></div>
-              <div class="list-main"><b>${r.cls.name}</b><span>${[r.cls.instructor, r.cls.room].filter(Boolean).join(" · ")}</span>
-                ${r.stand_in_for && html`<span class="fine">In place of your weekly ${r.stand_in_for}</span>`}</div>
-              <div class="list-status">
-                <${Pill} status=${r.isReminder ? "reminder" : r.status} />
-                ${(r.isReminder || r.status === "scheduled") && html`<span class="fine">${opensLabel(r.cls.opens_at, now)}</span>`}
-                ${r.status === "waitlisted" && data.aheadBySlot.has(r.slot_id) && html`<span class="fine">${aheadShort(data.aheadBySlot.get(r.slot_id))}</span>`}
-              </div>
-            </li>`)}
-        </ul>
+          </div>`}
+        </div>
 
         <h2 class="mt">Recent activity</h2>
         ${history.length === 0 && html`<div class="empty">No activity yet.</div>`}
