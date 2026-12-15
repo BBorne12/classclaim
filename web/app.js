@@ -114,7 +114,6 @@ const ICONS = {
   dots: "M12 5.5h.01M12 12h.01M12 18.5h.01",
   info: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v5M12 7.5h.01",
   pause: "M9 5v14M15 5v14",
-  chevron: "M9 6l6 6-6 6",
   heart: "M12 20.5s-7.5-4.6-9.3-9.4C1.4 7.6 3.6 4 7.2 4c2 0 3.6 1.1 4.8 2.8C13.2 5.1 14.8 4 16.8 4c3.6 0 5.8 3.6 4.5 7.1-1.8 4.8-9.3 9.4-9.3 9.4z",
 };
 
@@ -627,8 +626,8 @@ const aheadText = (n) => n === 0 ? "You're the first ClassClaim member on this w
 const aheadShort = (n) => n === 0 ? "First ClassClaim member" : `${n} ClassClaim member${n === 1 ? "" : "s"} ahead`;
 
 function PlanView({ data, now, onOpen, actions, busy }) {
-  const [weeklyOpen, setWeeklyOpenState] = useState(() => localStorage.getItem("classclaim-weekly-open") === "1");
-  const setWeeklyOpen = (v) => { setWeeklyOpenState(v); try { localStorage.setItem("classclaim-weekly-open", v ? "1" : "0"); } catch {} };
+  // Phones show one side at a time (computers show both columns); always opens on Coming up.
+  const [view, setView] = useState("coming");
   const upcoming = data.requests
     .filter((r) => r.cls && new Date(r.cls.starts_at) > now && ["scheduled", "in_progress", "booked", "waitlisted"].includes(r.status))
     .sort((a, b) => a.cls.starts_at.localeCompare(b.cls.starts_at));
@@ -665,17 +664,18 @@ function PlanView({ data, now, onOpen, actions, busy }) {
   };
 
   const ck = checkinState(data, now);
-  const activeRules = data.rules.filter((r) => r.active && !r.lapsed).length;
   const ruleTrouble = data.rules.some((r) => (r.active && r.lapsed) || !nextFor(r));
-  const weeklyCount = [
-    data.rules.length > 0 && `${data.rules.length} auto-booked${activeRules < data.rules.length ? ` (${data.rules.length - activeRules} paused)` : ""}`,
-    data.reminderRules.length > 0 && `${data.reminderRules.length} reminder${data.reminderRules.length === 1 ? "" : "s"}`,
-  ].filter(Boolean).join(" · ") || "None yet";
+  const weeklyTotal = data.rules.length + data.reminderRules.length;
+  const seg = (k, label, extra) => html`<button role="tab" aria-selected=${view === k} class=${view === k ? "on" : ""} onClick=${() => { setView(k); window.scrollTo(0, 0); }}>${label}${extra}</button>`;
 
   return html`
-    <section class="plan">
-      <div class="plan-col">
-        ${ck?.due && html`<${CheckinBanner} data=${data} now=${now} actions=${actions} busy=${busy} />`}
+    ${ck?.due && html`<${CheckinBanner} data=${data} now=${now} actions=${actions} busy=${busy} />`}
+    <div class="plan-switch" role="tablist">
+      ${seg("coming", "Coming up")}
+      ${seg("weekly", "Every week", html`${weeklyTotal > 0 && html`<span class="seg-count">${weeklyTotal}</span>`}${ruleTrouble && html`<i class="seg-alert" title="Needs a look"></i>`}`)}
+    </div>
+    <section class="plan view-${view}">
+      <div class="plan-col plan-coming">
         <h2>Coming up</h2>
         ${coming.length === 0 && html`<div class="empty">Nothing booked or scheduled yet.</div>`}
         ${days.map(({ ymd, items }) => {
@@ -700,14 +700,8 @@ function PlanView({ data, now, onOpen, actions, busy }) {
         })}
       </div>
 
-      <div class="plan-col">
-        <div class="plan-weekly ${weeklyOpen ? "is-open" : ""}">
-          <button class="weekly-toggle" aria-expanded=${weeklyOpen} onClick=${() => setWeeklyOpen(!weeklyOpen)}>
-            <span class="weekly-title"><b>Every week</b><span>${weeklyCount}</span></span>
-            ${ruleTrouble && !weeklyOpen && html`<span class="warn-text"><${Icon} name="alert" size=${14} />Needs a look</span>`}
-            <${Icon} name="chevron" size=${18} />
-          </button>
-          ${weeklyOpen && html`<div class="weekly-body">
+      <div class="plan-col plan-weekly">
+        <h2>Every week</h2>
         <h3 class="sub-head">Auto-book</h3>
         <p class="lede">These classes are booked for you every week the moment booking opens.${!(data.profile.is_admin || data.profile.trusted) && data.rules.length > 0
           ? ((n, lim) => n > lim ? ` You have ${n}; the limit is ${lim}, so new ones can't be added until you're under it.` : ` Using ${n} of ${lim}.`)(data.rules.filter((r) => r.active).length, CFG.weeklyLimit || 6) : ""}</p>
@@ -761,8 +755,6 @@ function PlanView({ data, now, onOpen, actions, busy }) {
                 </div>
               </div>`;
           })}`}
-          </div>`}
-        </div>
 
         <h2 class="mt">Recent activity</h2>
         ${history.length === 0 && html`<div class="empty">No activity yet.</div>`}
