@@ -96,6 +96,7 @@ export async function createBackend(cfg) {
     emailApply: (token) => call("email_apply", { token }),
     setBookingPaused: (value) => q(sb.from("app_settings").update({ booking_paused: value, updated_at: new Date().toISOString() }).eq("id", 1)),
     adminStats: () => q(sb.rpc("admin_stats")),
+    adminInsights: () => q(sb.rpc("admin_insights")),
     confirmRules: (ids = null) => q(sb.rpc("confirm_rules", { rule_ids: ids })),
     setTrusted: (uid, value) => q(sb.rpc("set_trusted", { uid, value })),
     setConfirmEmail: (id, value) => q(sb.from("profiles").update({ confirm_email: value }).eq("id", id)),
@@ -324,6 +325,33 @@ function createDemoBackend() {
     async setMorningEmail(_id, value) { data.profile.morning_email = value; },
     async setShowSupport(value) { data.settings = { ...(data.settings ?? {}), show_support: value }; },
     async setBookingPaused(value) { data.settings = { ...(data.settings ?? {}), booking_paused: value }; },
+    // Pretend history: the demo's classes repeated over past weeks with made-up (steady) numbers.
+    async adminInsights() {
+      await ensure();
+      const t = now().getTime();
+      const seen = new Map();
+      for (const c of data.classes) if (!c.removed_at) seen.set(`${c.name}|${c.weekday}|${c.local_time}`, c);
+      const out = [];
+      let seed = 7;
+      const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      for (const c of seen.values()) {
+        const pop = rnd();
+        for (let wk = 1; wk <= 12; wk++) {
+          const W = 7 * 86400e3, base = new Date(c.starts_at).getTime();
+          const d = new Date(base - (Math.max(0, Math.ceil((base - t) / W)) + wk - 1) * W);
+          if (d.getTime() >= t) continue;
+          const cap = c.capacity || 20;
+          const want = Math.round(cap * (0.25 + pop * 1.1) * (0.85 + rnd() * 0.3));
+          const b = Math.min(cap, want), wl = Math.max(0, want - cap);
+          const o = new Date(d.getTime() - (new Date(c.starts_at) - new Date(c.opens_at)));
+          out.push({ s: c.slot_id * 100 + wk, n: c.name, i: c.instructor, r: c.room, f: c.format, w: c.weekday, t: c.local_time,
+            d: d.toISOString(), o: o.toISOString(), cap, b, wl, x: rnd() < 0.01,
+            ff: wk <= 3 && b >= cap ? Math.round(pop > 0.8 ? rnd() * 60 : 60 + rnd() * 2500) : null, cc: Math.round(b * 0.08 * rnd()) });
+        }
+      }
+      out.sort((a, b) => a.d.localeCompare(b.d));
+      return { tracking_since: new Date(t - 21 * 86400e3).toISOString(), classes: out };
+    },
     async adminStats() {
       return { members: 14, members_30: 5, weekly: 31, weekly_people: 11, booked_30: 112, booked_all: 260,
         released_30: 17, released_all: 33, released_link_30: 12, skipped_30: 9, skipped_all: 21, paused_30: 4, paused_all: 4 };

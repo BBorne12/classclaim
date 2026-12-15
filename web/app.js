@@ -114,6 +114,7 @@ const ICONS = {
   dots: "M12 5.5h.01M12 12h.01M12 18.5h.01",
   info: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v5M12 7.5h.01",
   pause: "M9 5v14M15 5v14",
+  chart: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   heart: "M12 20.5s-7.5-4.6-9.3-9.4C1.4 7.6 3.6 4 7.2 4c2 0 3.6 1.1 4.8 2.8C13.2 5.1 14.8 4 16.8 4c3.6 0 5.8 3.6 4.5 7.1-1.8 4.8-9.3 9.4-9.3 9.4z",
 };
 
@@ -815,6 +816,203 @@ function ChangesView({ data, onOpen }) {
 }
 
 // ---------------------------------------------------------------------------
+// Class insights (admin): how full classes get, for whoever plans the schedule.
+
+const pct = (x) => `${Math.round(x * 100)}%`;
+const avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
+const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : null; };
+const fillOf = (c) => Math.min(1, c.b / c.cap);
+const fillTime = (m) => m <= 75 ? "within the first hour" : m < 1440 ? `in about ${Math.round(m / 60)} hours` : `in about ${(m / 1440).toFixed(1).replace(/\.0$/, "")} days`;
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
+
+function summarize(list) {
+  const booked = list.reduce((a, c) => a + c.b, 0);
+  const withWl = list.filter((c) => c.wl > 0);
+  return {
+    n: list.length, fill: avg(list.map(fillOf)),
+    full: list.filter((c) => c.b >= c.cap).length, wl: withWl.length, wlAvg: avg(withWl.map((c) => c.wl)),
+    booked, cc: list.reduce((a, c) => a + (c.cc || 0), 0),
+  };
+}
+
+function FillBar({ value }) {
+  return html`<span class="fillbar" title=${pct(value) + " full"}><i style=${{ width: pct(value) }}></i></span>`;
+}
+
+function InsightsView({ backend, now }) {
+  const [raw, setRaw] = useState(null);
+  const [err, setErr] = useState(null);
+  const [range, setRange] = useState(28);
+  useEffect(() => { backend.adminInsights().then(setRaw).catch((e) => setErr(e.message)); }, []);
+  if (err) return html`<section class="insights"><p class="fine">Couldn't load the numbers: ${err}</p></section>`;
+  if (!raw) return html`<div class="loading"><div class="spinner"></div></div>`;
+
+  const DAY = 86400e3, t = now.getTime();
+  const all = raw.classes.filter((c) => c.cap > 0);
+  const first = all.length ? new Date(all[0].d) : null;
+  const inWin = (c, from, to) => { const d = new Date(c.d).getTime(); return d >= from && d < to; };
+  const from = range ? t - range * DAY : 0;
+  const win = all.filter((c) => inWin(c, from, t));
+  const held = win.filter((c) => !c.x);
+  const cancelled = win.length - held.length;
+  const cur = summarize(held);
+  // Compare with the period before, only when there's a full period of data for it.
+  const prevList = range && first && first.getTime() <= t - 2 * range * DAY + 3 * DAY
+    ? all.filter((c) => !c.x && inWin(c, t - 2 * range * DAY, from)) : null;
+  const prev = prevList?.length ? summarize(prevList) : null;
+  const weeks = first ? Math.max(1, Math.round((t - Math.max(from, first.getTime())) / (7 * DAY))) : 0;
+
+  // Recurring classes: same name, day and time.
+  const groups = new Map();
+  for (const c of held) {
+    const k = `${c.n.toLowerCase()}|${c.w}|${c.t}`;
+    if (!groups.has(k)) groups.set(k, { name: c.n, w: c.w, t: c.t, f: c.f, room: c.r, list: [] });
+    const g = groups.get(k); g.list.push(c); g.name = c.n; g.room = c.r;
+  }
+  const recurring = [...groups.values()].map((g) => ({
+    ...g, n: g.list.length, fill: avg(g.list.map(fillOf)), full: g.list.filter((c) => c.b >= c.cap).length,
+    wlAvg: avg(g.list.map((c) => c.wl)), ff: median(g.list.filter((c) => c.ff != null).map((c) => c.ff)),
+  }));
+  const minN = Math.min(2, Math.max(0, ...recurring.map((g) => g.n)));
+  const steady = recurring.filter((g) => g.n >= minN);
+  const top = [...steady].sort((a, b) => b.fill - a.fill || b.wlAvg - a.wlAvg).slice(0, 10);
+  const low = [...steady].sort((a, b) => a.fill - b.fill || a.wlAvg - b.wlAvg).slice(0, 10);
+
+  // Day-and-hour grid.
+  const hours = [...new Set(held.map((c) => parseInt(c.t, 10)))].sort((a, b) => a - b);
+  const cell = (w, h) => held.filter((c) => c.w === w && parseInt(c.t, 10) === h);
+  const hourLabel = (h) => `${((h + 11) % 12) + 1}${h < 12 ? "a" : "p"}`;
+
+  // By class type.
+  const types = Object.entries(held.reduce((m, c) => ((m[c.f] ??= []).push(c), m), {}))
+    .map(([f, list]) => ({ f, info: fmtInfo(Number(f)), ...summarize(list) }))
+    .sort((a, b) => b.fill - a.fill);
+
+  // How fast classes fill (only classes that opened after tracking began).
+  const since = raw.tracking_since ? new Date(raw.tracking_since) : null;
+  const tracked = since ? held.filter((c) => new Date(c.o) >= since) : [];
+  const timed = tracked.filter((c) => c.ff != null);
+  const buckets = [
+    ["Within the first hour", timed.filter((c) => c.ff <= 75).length],
+    ["Later that day", timed.filter((c) => c.ff > 75 && c.ff <= 1440).length],
+    ["Within 2 days", timed.filter((c) => c.ff > 1440 && c.ff <= 2880).length],
+    ["Longer", timed.filter((c) => c.ff > 2880).length],
+    ["Never filled", tracked.filter((c) => c.ff == null && c.b < c.cap).length],
+  ];
+  const bucketMax = Math.max(1, ...buckets.map(([, n]) => n));
+  const fastest = steady.filter((g) => g.ff != null).sort((a, b) => a.ff - b.ff).slice(0, 6);
+
+  const delta = (a, b, unit = "pts") => {
+    if (b == null) return "";
+    const d = Math.round((a - b) * 100);
+    return d === 0 ? ` · same as the ${range / 7} weeks before` : ` · ${d > 0 ? "up" : "down"} ${Math.abs(d)} ${unit} from the ${range / 7} weeks before`;
+  };
+  const tile = (label, value, note) => html`<div class="stat"><span class="stat-label">${label}</span><b class="stat-value">${value}</b><span class="stat-note">${note}</span></div>`;
+
+  const download = () => {
+    const head = ["Date", "Day", "Time", "Class", "Instructor", "Room", "Type", "Capacity", "Booked", "Waitlist", "Fill %", "Cancelled", "Minutes to fill", "ClassClaim members"];
+    const esc = (v) => /[",\n]/.test(String(v ?? "")) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? "");
+    const rows = win.map((c) => [fYmd.format(new Date(c.d)), DAYS[c.w], hhmmLabel(c.t), c.n, c.i, c.r, fmtInfo(c.f).label, c.cap, c.b, c.wl,
+      Math.round(fillOf(c) * 100), c.x ? "yes" : "", c.ff ?? "", c.cc ?? 0]);
+    const blob = new Blob([[head, ...rows].map((r) => r.map(esc).join(",")).join("\r\n")], { type: "text/csv" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `monon-class-insights-${fYmd.format(now)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const groupRow = (g, note) => html`
+    <li key=${g.name + g.w + g.t} style=${{ "--fc": fmtInfo(g.f).color }}>
+      <div class="list-main"><b>${g.name}</b><span>${DAYS[g.w]}s · ${hhmmLabel(g.t)}${g.room ? ` · ${g.room}` : ""}</span></div>
+      <div class="ins-num"><b>${pct(g.fill)}</b><${FillBar} value=${g.fill} /><span class="fine">${note(g)}</span></div>
+    </li>`;
+
+  return html`
+    <section class="insights">
+      <a class="back-link" href="#/requests">← Admin</a>
+      <div class="section-head">
+        <div>
+          <h2>Class insights</h2>
+          <p class="lede">How full the Monon Center's group fitness classes get. Counts come from the public class schedule, so they include everyone who signed up, not just ClassClaim members.</p>
+        </div>
+        <button class="btn btn-ghost btn-sm" onClick=${download} disabled=${!win.length}><${Icon} name="download" size=${14} />Spreadsheet</button>
+      </div>
+
+      <div class="seg-ctl" role="tablist">
+        ${[[28, "4 weeks"], [84, "12 weeks"], [0, "All"]].map(([v, label]) => html`
+          <button role="tab" aria-selected=${range === v} class=${range === v ? "on" : ""} onClick=${() => setRange(v)}>${label}</button>`)}
+      </div>
+      ${first && html`<p class="fine ins-basis">Based on ${weeks} week${weeks === 1 ? "" : "s"} of classes (${fDay.format(new Date(Math.max(from, first.getTime())))} to today).${weeks < 8 ? " Early numbers: rankings will settle as more weeks come in." : ""}</p>`}
+
+      ${held.length === 0 ? html`<div class="empty">No classes have happened in this period yet.</div>` : html`
+      <div class="stats">
+        ${tile("Classes held", cur.n, cancelled ? `${cancelled} cancelled` : "none cancelled")}
+        ${tile("Average fill", pct(cur.fill), `of each class's spots${delta(cur.fill, prev?.fill)}`)}
+        ${tile("Full", pct(cur.full / cur.n), `${cur.full} classes reached capacity`)}
+        ${tile("Had a waitlist", pct(cur.wl / cur.n), cur.wl ? `${cur.wlAvg.toFixed(1)} waiting on average` : "no waitlists")}
+        ${tile("Booked through ClassClaim", cur.booked ? pct(cur.cc / cur.booked) : "0%", `${cur.cc} of ${cur.booked} booked spots`)}
+      </div>
+
+      <div class="ins-grid">
+        <div>
+          <h3 class="sub-head">Most in demand</h3>
+          <p class="fine ins-sub">Full most often, with the longest waitlists. Candidates for a bigger room or another session.</p>
+          <ul class="list list-compact ins-list">${top.map((g) => groupRow(g, (g) => `Full ${g.full} of ${g.n}${g.wlAvg >= 0.5 ? ` · ${g.wlAvg.toFixed(1)} waiting` : ""}`))}</ul>
+        </div>
+        <div>
+          <h3 class="sub-head">Room to grow</h3>
+          <p class="fine ins-sub">The most open spots. Candidates for a new time, a change, or a little promotion.</p>
+          <ul class="list list-compact ins-list">${low.map((g) => groupRow(g, (g) => `${Math.round(avg(g.list.map((c) => c.cap - c.b)))} open spots on average`))}</ul>
+        </div>
+      </div>
+
+      <h3 class="sub-head mt">By day and time</h3>
+      <p class="fine ins-sub">Average fill for classes starting in each hour. The stronger the blue, the fuller; blank means no class.</p>
+      <div class="heat-wrap">
+        <table class="heat">
+          <thead><tr><th></th>${hours.map((h) => html`<th>${hourLabel(h)}</th>`)}</tr></thead>
+          <tbody>${WEEK_ORDER.map((w) => html`<tr><th>${SHORT_DAYS[w]}</th>${hours.map((h) => {
+            const cs = cell(w, h);
+            if (!cs.length) return html`<td></td>`;
+            const v = avg(cs.map(fillOf)), p = Math.round(v * 100);
+            return html`<td title=${`${DAYS[w]} ${hhmmLabel(String(h).padStart(2, "0") + ":00")} hour: ${cs.length} class${cs.length === 1 ? "" : "es"}, ${p}% full on average`}
+              style=${{ background: `color-mix(in oklab, var(--accent) ${Math.max(8, p)}%, var(--surface-2))`, color: p >= 55 ? "var(--heat-ink, #fff)" : "var(--text-2)" }}>${p}</td>`;
+          })}</tr>`)}</tbody>
+        </table>
+      </div>
+
+      <div class="ins-grid mt">
+        <div>
+          <h3 class="sub-head">By class type</h3>
+          <ul class="list list-compact ins-list">${types.map((x) => html`
+            <li key=${x.f} style=${{ "--fc": x.info.color }}>
+              <div class="list-main"><b>${x.info.label}</b><span>${x.n} classes · ${pct(x.full / x.n)} full</span></div>
+              <div class="ins-num"><b>${pct(x.fill)}</b><${FillBar} value=${x.fill} /></div>
+            </li>`)}</ul>
+        </div>
+        <div>
+          <h3 class="sub-head">How fast classes fill</h3>
+          ${timed.length + buckets[4][1] === 0 ? html`
+            <p class="fine ins-sub">Tracking started ${since ? fDay.format(since) : "today"}. This fills in as classes that opened after that date take place. Times are checked hourly.</p>`
+          : html`
+            <p class="fine ins-sub">Time from booking opening until the class was full, for ${tracked.length} classes since ${fDay.format(since)}. Checked hourly.</p>
+            <ul class="list list-compact ins-list">${buckets.map(([label, n]) => html`
+              <li key=${label}><div class="list-main"><b>${label}</b></div>
+                <div class="ins-num"><b>${n}</b><span class="fillbar"><i style=${{ width: pct(n / bucketMax) }}></i></span></div></li>`)}</ul>
+            ${fastest.length > 0 && html`
+              <p class="fine ins-sub mt-s">Fastest to fill</p>
+              <ul class="list list-compact ins-list">${fastest.map((g) => html`
+                <li key=${g.name + g.w + g.t} style=${{ "--fc": fmtInfo(g.f).color }}>
+                  <div class="list-main"><b>${g.name}</b><span>${DAYS[g.w]}s · ${hhmmLabel(g.t)}</span></div>
+                  <div class="ins-num"><span class="fine">Full ${fillTime(g.ff)}</span></div>
+                </li>`)}</ul>`}`}
+        </div>
+      </div>`}
+    </section>`;
+}
+
+// ---------------------------------------------------------------------------
 // Requests (admin only) and inviting friends (everyone)
 
 // The numbers worth showing the Monon Center: what ClassClaim books, and what it gives back.
@@ -841,6 +1039,11 @@ function AdminSettings({ backend, settings, run, busy }) {
   const live = backend.mode !== "demo";
   return html`
     <div class="admin-settings">
+      <a class="ins-card" href="#/insights">
+        <span class="ins-card-icon"><${Icon} name="chart" size=${20} /></span>
+        <span class="list-main"><b>Class insights</b><span>How full classes get, the most and least popular, busiest days and times. Something to show the Monon Center.</span></span>
+        <span class="ins-card-go">›</span>
+      </a>
       <${AdminStats} backend=${backend} />
       <h2>Settings</h2>
       <ul class="list list-compact">
@@ -1383,7 +1586,7 @@ function App({ backend }) {
     <header class="top">
       <a class="brand" href="#/schedule"><span class="logo">${logo}</span><span>${CFG.appName || "ClassClaim"}</span></a>
       <nav class="tabs">
-        ${tabs.map(([k, label]) => html`<a href=${"#/" + k} class=${page === k ? "on" : ""}>${label}${k === "plan" && myCount > 0 && html`<span class="count">${myCount}</span>`}${k === "requests" && pendingCount > 0 && html`<span class="count count-alert">${pendingCount}</span>`}</a>`)}
+        ${tabs.map(([k, label]) => html`<a href=${"#/" + k} class=${page === k || (k === "requests" && page === "insights") ? "on" : ""}>${label}${k === "plan" && myCount > 0 && html`<span class="count">${myCount}</span>`}${k === "requests" && pendingCount > 0 && html`<span class="count count-alert">${pendingCount}</span>`}</a>`)}
       </nav>
       <div class="top-right">
         <button class="sync ${st?.last_sync_ok === false ? "bad" : ""} ${syncing ? "spinning" : ""}" onClick=${syncNow} disabled=${syncing}
@@ -1426,6 +1629,7 @@ function App({ backend }) {
       </div>`}
       ${page === "plan" ? html`<${PlanView} data=${data} now=${now} onOpen=${setOpenSlot} actions=${actions} busy=${busy} />`
         : page === "changes" ? html`<${ChangesView} data=${data} onOpen=${setOpenSlot} />`
+        : page === "insights" && data.profile.is_admin ? html`<${InsightsView} backend=${backend} now=${now} />`
         : page === "requests" && data.profile.is_admin ? html`<${RequestsView} backend=${backend} toast=${toast} onChange=${reload} settings=${data.settings} run=${run} busy=${busy} />`
         : page === "invite" ? html`<${InviteView} data=${data} toast=${toast} />`
         : html`<${CheckinBanner} data=${data} now=${now} actions=${actions} busy=${busy} review=${true} /><${ScheduleView} data=${data} now=${now} onOpen=${setOpenSlot} filters=${filters} setFilters=${setFilters} />`}
