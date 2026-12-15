@@ -1158,7 +1158,27 @@ async function start(email: unknown, redirectTo: unknown) {
   }
   const { error } = await db.from("access_requests").insert({ email: addr, full_name: fullName });
   if (error && !/duplicate/i.test(error.message)) throw new HttpError(500, error.message);
+  if (!error) await notifyAdminsOfRequest(fullName, addr).catch((e) => console.error("admin notice failed", e));
   return { status: "requested", name: fullName };
+}
+
+// Someone new is waiting: tell each admin with a notification and an email.
+async function notifyAdminsOfRequest(fullName: string | null, email: string) {
+  const { data: admins } = await db.from("profiles").select("id,email,full_name,notify_email").eq("is_admin", true);
+  const url = `${APP_URL}#/requests`;
+  const who = fullName || email;
+  await Promise.all(((admins ?? []) as Profile[]).map(async (a) => {
+    await pushTo(a.id, { title: "Waiting for your approval", body: `${who}${fullName ? ` (${email})` : ""} asked to join ClassClaim. Tap to review.`,
+      url, tag: `access-${email}`, actions: [{ action: "review", title: "Review", url }] }).catch((e) => console.error("admin push failed", e));
+    if (!RESEND_API_KEY || !EMAIL_FROM) return;
+    const inner = `<p style="font-size:15px">Someone asked to join ClassClaim and is waiting for you:</p>
+      <p style="font-size:16px;margin:14px 0"><b>${esc(fullName || "Name not found")}</b><br><span style="color:#4a4f59;font-size:14px">${esc(email)}</span></p>
+      <p style="margin:18px 0">${btn(url, "Review the request", true)}</p>
+      <p style="color:#4a4f59;font-size:13px">They were found on the Monon class site. Approving emails them a sign-in link.</p>`;
+    await sendEmail(a.email, `${who} is waiting for approval`, emailShell(a, inner, "You get this because you're a ClassClaim admin."),
+      `${who} (${email}) asked to join ClassClaim and is waiting for your approval.\n\nReview: ${url}`)
+      .catch((e) => console.error("admin email failed", e));
+  }));
 }
 
 async function decide(me: Profile & { is_admin: boolean }, id: unknown, approve: boolean, redirectTo: unknown) {
