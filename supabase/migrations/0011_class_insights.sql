@@ -49,7 +49,7 @@ begin
         's', c.slot_id, 'n', c.name, 'i', c.instructor, 'r', c.room, 'f', c.format,
         'w', c.weekday, 't', c.local_time, 'd', c.starts_at, 'o', c.opens_at,
         'cap', c.capacity, 'b', c.booked, 'wl', c.waitlist, 'x', c.removed_at is not null,
-        'ff', (select greatest(0, round(extract(epoch from min(sn.at) - c.opens_at) / 60))
+        'ff', (select case when min(sn.at) is not null then greatest(0, round(extract(epoch from min(sn.at) - c.opens_at) / 60)) end
                from public.class_snapshots sn
                where sn.slot_id = c.slot_id and sn.booked >= sn.capacity and sn.capacity > 0
                  and exists (select 1 from public.class_snapshots e
