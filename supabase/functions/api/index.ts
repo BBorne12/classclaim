@@ -309,7 +309,7 @@ let linkKey: Promise<CryptoKey> | null = null;
 const getLinkKey = () => linkKey ??= crypto.subtle.importKey("raw", enc.encode("classclaim-email-links:" + SERVICE_KEY),
   { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 
-type LinkAction = "drop" | "stop" | "stop_morning" | "confirm" | "stop_confirm";
+type LinkAction = "drop" | "stop" | "stop_morning" | "confirm" | "stop_confirm" | "book";
 async function makeToken(u: string, a: LinkAction, s: number | null, expires: number) {
   const body = b64url(enc.encode(JSON.stringify({ u, a, s, x: Math.floor(expires / 1000) })));
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await getLinkKey(), enc.encode(body)));
@@ -340,6 +340,16 @@ async function emailPeek(token: unknown) {
     return { action: "confirm", email: t.who.email, single: !!t.s,
       rules: (rules ?? []).map((r) => ({ id: r.id, name: r.class_name, when: ruleWhen(r), lapsed: r.lapsed })) };
   }
+  if (t.a === "book") {
+    const [{ data: c }, { data: r }] = await Promise.all([
+      db.from("classes").select("name,starts_at,opens_at,instructor,room,booked,capacity,removed_at").eq("slot_id", t.s!).maybeSingle(),
+      db.from("requests").select("status").eq("user_id", t.u).eq("slot_id", t.s!).maybeSingle(),
+    ]);
+    if (!c || c.removed_at) throw new HttpError(404, "That class is no longer on the schedule.");
+    if (new Date(c.starts_at) <= new Date()) throw new HttpError(410, "That class has already started.");
+    return { action: "book", name: c.name, when: fmtWhen(c.starts_at), instructor: c.instructor, room: c.room,
+      status: r?.status ?? null, open: new Date(c.opens_at) <= new Date(), full: c.booked >= c.capacity };
+  }
   const [{ data: c }, { data: r }] = await Promise.all([
     db.from("classes").select("name,starts_at,instructor,room").eq("slot_id", t.s!).maybeSingle(),
     db.from("requests").select("status").eq("user_id", t.u).eq("slot_id", t.s!).maybeSingle(),
@@ -363,6 +373,7 @@ async function emailApply(token: unknown) {
     await db.from("profiles").update(t.a === "stop" ? { daily_email: false } : { morning_email: false }).eq("id", t.u);
     return { done: "stopped" };
   }
+  if (t.a === "book") return await requestClass(t.who, t.s!, true);
   return await cancelClass(t.who, t.s!, "link");
 }
 
@@ -642,6 +653,48 @@ async function remind() {
   return sent;
 }
 
+// "Remind me when it opens": a heads-up the moment booking opens, with a button to book.
+// Goes to the member's phone; if no device takes it, it's emailed instead.
+type DueReminder = { user_id: string; slot_id: number; name: string; starts_at: string; opens_at: string; instructor: string | null; room: string | null; email: string };
+async function openReminder(r: DueReminder, test = false) {
+  const book = `${APP_URL}#/email/${await makeToken(r.user_id, "book", r.slot_id, new Date(r.starts_at).getTime())}`;
+  const where = [r.instructor, r.room].filter(Boolean).join(" · ");
+  const title = `${test ? "Test: " : ""}Booking is open: ${r.name}`;
+  const pushed = await pushTo(r.user_id, {
+    title, body: `${fmtWhen(r.starts_at)}${where ? ` · ${where}` : ""}. Tap to book your spot.`,
+    url: book, tag: `opens-${r.slot_id}`, actions: [{ action: "book", title: "Book now", url: book }, { action: "ok", title: "Not now" }],
+  }).catch(() => 0);
+  if (pushed || !RESEND_API_KEY || !EMAIL_FROM) return pushed ? "push" : "none";
+  const p = { id: r.user_id, email: r.email, full_name: null, notify_email: true } as Profile;
+  const inner = `<p style="font-size:15px">Booking just opened for a class you asked to be reminded about:</p>
+    <p style="font-size:16px;margin:14px 0"><b>${esc(r.name)}</b><br><span style="color:#4a4f59;font-size:14px">${esc(fmtWhen(r.starts_at))}${where ? ` · ${esc(where)}` : ""}</span></p>
+    <p style="margin:18px 0">${btn(book, "Book now", true)}</p>
+    <p style="color:#4a4f59;font-size:13px">Popular classes fill fast, so it's best to book soon. If it's full, this puts you on the waitlist.</p>`;
+  const footer = `You asked ClassClaim to remind you when booking opens. Manage reminders under <a href="${APP_URL}#/plan" style="color:#8b909b">My classes</a>. Turn on notifications in the app to get these on your phone instead.`;
+  await sendEmail(r.email, title, emailShell(p, inner, footer),
+    `Booking just opened for ${r.name}, ${fmtWhen(r.starts_at)}${where ? ` (${where})` : ""}.\n\nBook now: ${book}`).catch((e) => console.error("reminder email failed", e));
+  return "email";
+}
+
+async function sendOpenReminders() {
+  const { data, error } = await db.rpc("claim_due_reminders", { lookahead_seconds: LOOKAHEAD_SECONDS });
+  if (error) throw error;
+  const due = (data ?? []) as DueReminder[];
+  if (!due.length) return 0;
+  // Already booked or set to auto-book? Then there's nothing to remind about.
+  const { data: reqs } = await db.from("requests").select("user_id,slot_id,status")
+    .in("slot_id", [...new Set(due.map((r) => r.slot_id))]).in("status", ["scheduled", "in_progress", "booked", "waitlisted"]);
+  const skip = new Set((reqs ?? []).map((q) => `${q.user_id}|${q.slot_id}`));
+  const todo = due.filter((r) => !skip.has(`${r.user_id}|${r.slot_id}`)).sort((a, b) => a.opens_at.localeCompare(b.opens_at));
+  let sent = 0;
+  for (const r of todo) {
+    // Land a few seconds before the window opens: tapping Book that early just books it at the open.
+    await sleep(new Date(r.opens_at).getTime() - Date.now() - 5000);
+    if ((await openReminder(r).catch((e) => { console.error("open reminder failed", e); return "none"; })) !== "none") sent++;
+  }
+  return sent;
+}
+
 // Admin: a sample reminder for your next class (or a plain test if you have none).
 async function pushTest(me: Profile & { is_admin: boolean }) {
   if (!me.is_admin) throw new HttpError(403, "Only the admin can send a test notification.");
@@ -834,6 +887,7 @@ async function sync() {
   if (changes.length) await db.from("class_changes").insert(changes);
 
   const { data: created } = await db.rpc("materialize_rules");
+  await db.rpc("materialize_reminders");
   await notifyStandIns().catch((e) => console.error("stand-in notices failed", e));
   await db.from("site_status").upsert({
     id: 1, last_sync_at: now, last_sync_ok: true, last_sync_error: null,
@@ -909,12 +963,13 @@ async function bookOne(ss: SuperSaaS, person: Profile, r: Req, k: Klass, opts: {
 async function run() {
   // Class reminders go out alongside booking, never ahead of it.
   const reminding = remind().catch((e) => { console.error("reminders failed", e); return 0; });
+  const opening = sendOpenReminders().catch((e) => { console.error("open reminders failed", e); return 0; });
   await db.rpc("tidy_requests");
-  if (await bookingPaused()) return { paused: true, reminded: await reminding }; // scheduled classes wait
+  if (await bookingPaused()) return { paused: true, reminded: await reminding, opening: await opening }; // scheduled classes wait
   const { data: claimed, error } = await db.rpc("claim_due_requests", { lookahead_seconds: LOOKAHEAD_SECONDS });
   if (error) throw error;
   const due = (claimed ?? []) as Req[];
-  if (!due.length) return { processed: 0, reminded: await reminding };
+  if (!due.length) return { processed: 0, reminded: await reminding, opening: await opening };
 
   const [{ data: people }, { data: klasses }] = await Promise.all([
     db.from("profiles").select("id,email,full_name,notify_email").in("id", [...new Set(due.map((r) => r.user_id))]),
@@ -949,7 +1004,7 @@ async function run() {
     }
     return reqs.length;
   }));
-  return { processed: results.reduce((a, b) => a + b, 0), reminded: await reminding };
+  return { processed: results.reduce((a, b) => a + b, 0), reminded: await reminding, opening: await opening };
 }
 
 // ---------------------------------------------------------------------------
@@ -1148,6 +1203,13 @@ Deno.serve(async (req) => {
         return json(await pushUnsubscribe(me, body.endpoint));
       case "push_test":
         return json(await pushTest(me as Profile & { is_admin: boolean }));
+      case "open_reminder_test": {
+        if (!(me as { is_admin?: boolean }).is_admin) throw new HttpError(403, "Only the admin can send a test.");
+        const { data: c } = await db.from("classes").select("slot_id,name,starts_at,opens_at,instructor,room").is("removed_at", null)
+          .gt("opens_at", new Date().toISOString()).order("opens_at").limit(1).maybeSingle();
+        if (!c) throw new HttpError(404, "No upcoming class to use for the test.");
+        return json({ via: await openReminder({ ...c, user_id: me.id, email: me.email } as DueReminder, true), class: c.name });
+      }
       case "decide":
         return json(await decide(me, body.id, body.approve === true, body.redirect_to));
       default:

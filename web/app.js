@@ -80,6 +80,7 @@ const STATUS = {
   skipped: { label: "Skipped", tone: "muted", icon: "skip" },
   class_removed: { label: "Class removed", tone: "bad", icon: "x" },
   removed: { label: "Removed", tone: "bad", icon: "x" },
+  reminder: { label: "Reminder", tone: "info", icon: "bell" },
 };
 
 // ---------------------------------------------------------------------------
@@ -289,7 +290,7 @@ function Toasts({ toasts }) {
 // ---------------------------------------------------------------------------
 // Schedule
 
-function ClassCard({ c, req, rule, now, onOpen }) {
+function ClassCard({ c, req, rule, remind, now, onOpen }) {
   const state = classState(c, req, now);
   const f = fmtInfo(c.format);
   const past = state.startsWith("past");
@@ -300,6 +301,7 @@ function ClassCard({ c, req, rule, now, onOpen }) {
         <span class="card-time">${timeRange(c.starts_at, c.ends_at)}</span>
         <span class="card-when"><b>${time(c.starts_at)}</b><span>${Math.round((new Date(c.ends_at) - new Date(c.starts_at)) / 60e3)} min</span></span>
         ${rule && html`<span class="card-repeat" title="Auto-booked every week"><${Icon} name="repeat" size=${12} /></span>`}
+        ${!rule && remind && state === "not_open" && html`<span class="card-repeat" title="Reminder set for when booking opens"><${Icon} name="bell" size=${12} /></span>`}
       </div>
       <div class="card-body">
         <div class="card-name">${c.name}</div>
@@ -416,7 +418,8 @@ function ScheduleView({ data, now, onOpen, filters, setFilters }) {
             <div class="day-list">
               ${byDay.get(d).length === 0 && html`<div class="empty-day">No classes</div>`}
               ${byDay.get(d).map((c) => html`<${ClassCard} key=${c.slot_id} c=${c} now=${now}
-                  req=${data.reqBySlot.get(c.slot_id)} rule=${data.ruleByKey.get(ruleKey(c.name, c.weekday, c.local_time))} onOpen=${onOpen} />`)}
+                  req=${data.reqBySlot.get(c.slot_id)} rule=${data.ruleByKey.get(ruleKey(c.name, c.weekday, c.local_time))}
+                  remind=${data.remBySlot.get(c.slot_id)} onOpen=${onOpen} />`)}
             </div>
           </div>`)}
       </div>
@@ -436,6 +439,8 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
   if (!c) return null;
   const req = data.reqBySlot.get(c.slot_id);
   const rule = data.ruleByKey.get(ruleKey(c.name, c.weekday, c.local_time));
+  const remRule = data.remRuleByKey.get(ruleKey(c.name, c.weekday, c.local_time));
+  const remind = data.remBySlot.get(c.slot_id);
   const state = classState(c, req, now);
   const f = fmtInfo(c.format);
   const opens = fDayTime.format(new Date(c.opens_at));
@@ -463,12 +468,16 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
     action = html`
       ${req && ["failed", "cancelled", "skipped", "class_removed"].includes(req.status) && html`
         <div class="status-box ${req.status === "failed" ? "bad" : "muted"}"><b>${STATUS[req.status].label}</b><span>${req.message || ""}</span></div>`}
+      ${!isOpen && remind && html`<div class="status-box info"><b>Reminder set.</b><span>We'll notify you the moment booking opens (${opens}) with a button to book.</span></div>`}
       <button class="btn btn-primary" disabled=${busy} onClick=${() => actions.request(c, waitlist)}>
         <${Icon} name=${isOpen ? "check" : "bolt"} />
-        ${state === "full" ? "Join the waitlist" : isOpen ? "Book now" : "Auto-book when it opens"}</button>
-      ${!isOpen && html`<p class="fine">Booking opens ${opens}. We'll grab your spot right then.</p>`}
+        ${state === "full" ? "Join the waitlist" : isOpen ? "Book now" : remind ? "Auto-book it instead" : "Auto-book when it opens"}</button>
+      ${!isOpen && !remind && html`<p class="fine">Booking opens ${opens}. We'll grab your spot right then.</p>`}
       ${state !== "full" && html`<label class="check"><input type="checkbox" checked=${waitlist} onChange=${(e) => setWaitlist(e.target.checked)} />
-        If it's full, put me on the waitlist</label>`}`;
+        If it's full, put me on the waitlist</label>`}
+      ${!isOpen && (remind
+        ? html`<button class="btn btn-ghost" disabled=${busy} onClick=${() => actions.cancelReminder(remind, c)}>Cancel the reminder</button>`
+        : html`<button class="btn btn-ghost" disabled=${busy} onClick=${() => actions.addReminder(c)}><${Icon} name="bell" />Just remind me when it opens</button>`)}`;
   } else if (state === "removed") {
     action = html`<div class="status-box bad"><b>This class was removed from the schedule.</b></div>`;
   }
@@ -496,7 +505,16 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
           ${rule
             ? html`<button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => actions.deleteRule(rule)}>Turn off</button>`
             : html`<button class="btn btn-soft btn-sm" disabled=${busy} onClick=${() => actions.addRule(c)}>Every week</button>`}
-        </div>`}
+        </div>
+        ${!rule && html`<div class="weekly weekly-remind">
+          <div>
+            <b><${Icon} name="bell" /> Weekly reminder</b>
+            <span class="fine">${remRule ? `Reminding you every ${DAYS[c.weekday]} when booking opens.` : "Rather book it yourself? Get a reminder each week the moment booking opens."}</span>
+          </div>
+          ${remRule
+            ? html`<button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => actions.deleteReminderRule(remRule)}>Turn off</button>`
+            : html`<button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => actions.addReminderRule(c)}>Remind me</button>`}
+        </div>`}`}
 
       ${c.description && html`<p class="desc">${c.description}</p>`}
     </aside>`;
@@ -562,6 +580,11 @@ function PlanView({ data, now, onOpen, actions, busy }) {
   const upcoming = data.requests
     .filter((r) => r.cls && new Date(r.cls.starts_at) > now && ["scheduled", "in_progress", "booked", "waitlisted"].includes(r.status))
     .sort((a, b) => a.cls.starts_at.localeCompare(b.cls.starts_at));
+  // Reminders for classes not yet open (skipping ones already set to auto-book).
+  const reminding = data.reminders
+    .filter((x) => x.status === "pending" && x.cls && new Date(x.cls.opens_at) > now && !upcoming.some((r) => r.slot_id === x.slot_id))
+    .map((x) => ({ ...x, isReminder: true }));
+  const coming = [...upcoming, ...reminding].sort((a, b) => a.cls.starts_at.localeCompare(b.cls.starts_at));
   const history = data.requests
     .filter((r) => r.cls && !upcoming.includes(r))
     .sort((a, b) => (b.completed_at || b.created_at || "").localeCompare(a.completed_at || a.created_at || ""))
@@ -612,20 +635,39 @@ function PlanView({ data, now, onOpen, actions, busy }) {
               </div>
             </div>`;
         })}
+        ${data.reminderRules.length > 0 && html`
+          <h2 class="mt">Weekly reminders</h2>
+          <p class="lede">You get a notification the moment booking opens, with a button to book. These don't count toward your weekly limit.</p>
+          ${data.reminderRules.map((r) => {
+            const next = data.classes.find((c) => !c.removed_at && new Date(c.opens_at) > now &&
+              ruleKey(c.name, c.weekday, c.local_time) === ruleKey(r.class_name, r.weekday, r.local_time));
+            return html`
+              <div class="rule" key=${r.id} style=${{ "--fc": fmtInfo(next?.format).color }}>
+                <div class="rule-main">
+                  <b>${r.class_name}</b>
+                  <span>${DAYS[r.weekday]}s · ${hhmmLabel(r.local_time)}</span>
+                  ${next ? html`<span class="fine">Next reminder: ${fDayTime.format(new Date(next.opens_at))}</span>`
+                    : html`<span class="warn-text"><${Icon} name="alert" size=${13} />Not on the upcoming schedule. It may have moved or been dropped.</span>`}
+                </div>
+                <div class="rule-actions">
+                  <button class="icon-btn" disabled=${busy} onClick=${() => confirm(`Stop the weekly reminder for ${r.class_name}?`) && actions.deleteReminderRule(r)} aria-label="Remove"><${Icon} name="trash" /></button>
+                </div>
+              </div>`;
+          })}`}
       </div>
 
       <div class="plan-col">
         <h2>Coming up</h2>
-        ${upcoming.length === 0 && html`<div class="empty">Nothing booked or scheduled yet.</div>`}
+        ${coming.length === 0 && html`<div class="empty">Nothing booked or scheduled yet.</div>`}
         <ul class="list">
-          ${upcoming.map((r) => html`
+          ${coming.map((r) => html`
             <li key=${r.id} onClick=${() => onOpen(r.slot_id)} style=${{ "--fc": fmtInfo(r.cls.format).color }}>
               <div class="list-when"><b>${fDay.format(new Date(r.cls.starts_at))}</b><span>${time(r.cls.starts_at)}</span></div>
               <div class="list-main"><b>${r.cls.name}</b><span>${[r.cls.instructor, r.cls.room].filter(Boolean).join(" · ")}</span>
                 ${r.stand_in_for && html`<span class="fine">In place of your weekly ${r.stand_in_for}</span>`}</div>
               <div class="list-status">
-                <${Pill} status=${r.status} />
-                ${r.status === "scheduled" && html`<span class="fine">${opensLabel(r.cls.opens_at, now)}</span>`}
+                <${Pill} status=${r.isReminder ? "reminder" : r.status} />
+                ${(r.isReminder || r.status === "scheduled") && html`<span class="fine">${opensLabel(r.cls.opens_at, now)}</span>`}
                 ${r.status === "waitlisted" && data.aheadBySlot.has(r.slot_id) && html`<span class="fine">${aheadShort(data.aheadBySlot.get(r.slot_id))}</span>`}
               </div>
             </li>`)}
@@ -733,6 +775,12 @@ function AdminSettings({ backend, settings, run, busy }) {
           <div class="list-main"><b>Test notification</b><span>Sends a sample 30-minute reminder for your next class to each device you turned notifications on for.</span></div>
           <div class="request-actions">
             <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.pushTest(), (r) => r.sample ? `Sample reminder for ${r.sample} sent.` : "Test notification sent.")}>Send</button>
+          </div>
+        </li>
+        <li>
+          <div class="list-main"><b>Test "booking is open" reminder</b><span>Sends you the reminder for the next class to open: a notification, or an email if no device takes it.</span></div>
+          <div class="request-actions">
+            <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.openReminderTest(), (r) => `Test reminder for ${r.class} sent by ${r.via}.`)}>Send</button>
           </div>
         </li>
         ${CFG.emailNotices && html`<li>
@@ -883,6 +931,24 @@ function EmailAction({ backend, token, signedIn }) {
       <p>ClassClaim will keep booking ${n === 1 ? "it" : "them"} every week the moment booking opens${i.rules.some((r) => r.lapsed) ? ", and paused ones start again" : ""}.</p>
       ${state.error && html`<div class="form-error">${state.error}</div>`}
       <button class="btn btn-primary btn-block" disabled=${state.step === "busy"} onClick=${confirmIt}>${state.step === "busy" ? "One moment…" : n === 1 ? "Keep it" : "Keep all"}</button>
+      ${home}`;
+  } else if (state.step === "done" && i.action === "book") {
+    const st = state.result?.status;
+    body = html`<div class="auth-icon ${st === "failed" ? "" : "good"}"><${Icon} name=${st === "failed" ? "alert" : "check"} size=${26} /></div>
+      <h1>${st === "booked" ? "You're booked!" : st === "waitlisted" ? "You're on the waitlist" : st === "scheduled" ? "It'll be booked at the open" : st === "in_progress" ? "Booking now…" : "Couldn't book it"}</h1>
+      <p><b>${i.name}</b><br />${i.when}</p>
+      ${st === "scheduled" && html`<p>Booking hadn't quite opened yet, so ClassClaim will grab your spot the moment it does.</p>`}
+      ${st === "failed" && state.result?.message && html`<p>${state.result.message}</p>`}
+      ${home}`;
+  } else if (i.action === "book") {
+    const mine = ["booked", "waitlisted", "scheduled", "in_progress"].includes(i.status);
+    body = html`<h1>${mine ? "You're all set" : i.full ? "Join the waitlist?" : "Book this class?"}</h1>
+      <p><b>${i.name}</b><br />${i.when}${i.instructor ? html` · ${i.instructor}` : ""}${i.room ? html` · ${i.room}` : ""}</p>
+      ${mine ? html`<p>${i.status === "booked" ? "You're already booked for this class." : i.status === "waitlisted" ? "You're already on the waitlist." : "ClassClaim is already set to book this for you."}</p>` : html`
+        <p>${i.full ? "It's full right now. This puts you on the waitlist." : i.open ? "Booking is open now." : "Booking opens in a moment. Tap now and ClassClaim books it right at the open."}</p>
+        ${state.error && html`<div class="form-error">${state.error}</div>`}
+        <button class="btn btn-primary btn-block" disabled=${state.step === "busy"} onClick=${confirmIt}>
+          ${state.step === "busy" ? "Booking…" : i.full ? "Join the waitlist" : "Book now"}</button>`}
       ${home}`;
   } else if (i.action === "stop_confirm") {
     body = html`<h1>Stop check-in emails?</h1>
@@ -1158,6 +1224,10 @@ function App({ backend }) {
       reqBySlot: new Map(requests.map((r) => [r.slot_id, r])),
       aheadBySlot: new Map((raw.ahead ?? []).map((a) => [a.slot_id, a.ahead])),
       ruleByKey: new Map(raw.rules.map((r) => [ruleKey(r.class_name, r.weekday, r.local_time), r])),
+      reminders: (raw.reminders ?? []).map((x) => ({ ...x, cls: classBySlot.get(x.slot_id) })),
+      remBySlot: new Map((raw.reminders ?? []).filter((x) => x.status === "pending").map((x) => [x.slot_id, x])),
+      remRuleByKey: new Map((raw.reminderRules ?? []).map((r) => [ruleKey(r.class_name, r.weekday, r.local_time), r])),
+      reminderRules: raw.reminderRules ?? [],
     };
   }, [raw]);
 
@@ -1190,6 +1260,11 @@ function App({ backend }) {
       `${c.name} will be booked every ${DAYS[c.weekday]}.`),
     updateRule: (r, patch) => run(() => backend.updateRule(r.id, patch), patch.active === false ? "Paused." : "Resumed."),
     deleteRule: (r) => run(() => backend.deleteRule(r.id), "Weekly auto-book removed."),
+    addReminder: (c) => run(() => backend.addReminder(c.slot_id), `We'll remind you when booking opens for ${c.name}.`),
+    cancelReminder: (x, c) => run(() => backend.cancelReminder(x.id), `Reminder for ${c.name} cancelled.`),
+    addReminderRule: (c) => run(() => backend.addReminderRule({ class_name: c.name, weekday: c.weekday, local_time: c.local_time }),
+      `You'll get a reminder every ${DAYS[c.weekday]} when booking opens for ${c.name}.`),
+    deleteReminderRule: (r) => run(() => backend.deleteReminderRule(r.id), "Weekly reminder removed."),
     confirmRules: (ids) => run(() => backend.confirmRules(ids), ids ? "Kept. It'll keep booking every week." : "All kept. Thanks for checking in!"),
     setConfirmEmail: (v) => run(() => backend.setConfirmEmail(data.profile.id, v), v ? "Check-in emails are back on." : "Check-in emails turned off."),
   };

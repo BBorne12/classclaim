@@ -242,6 +242,7 @@ main { max-width: 1480px; margin: 0 auto; padding: 22px 24px 60px; }
 .weekly > div { display: flex; flex-direction: column; gap: 3px; }
 .weekly .btn { white-space: nowrap; flex: none; }
 .weekly b { display: inline-flex; align-items: center; gap: 7px; }
+.weekly-remind { margin-top: 10px; background: transparent; }
 .desc { color: var(--text-2); white-space: pre-line; margin-top: 22px; line-height: 1.6; }
 
 /* Plan, changes, admin */

@@ -65,7 +65,7 @@ export async function createBackend(cfg) {
       const { data: { user } } = await sb.auth.getUser();
       const since = new Date(Date.now() - 8 * 86400e3).toISOString();
       const changesSince = new Date(Date.now() - 30 * 86400e3).toISOString();
-      const [profile, classes, requests, rules, changes, status, pending, settings, ahead] = await Promise.all([
+      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules] = await Promise.all([
         q(sb.from("profiles").select("*").eq("id", user.id).single()),
         fetchAll(() => sb.from("classes").select("*").gte("starts_at", since).order("starts_at").order("slot_id")),
         fetchAll(() => sb.from("requests").select("*").eq("user_id", user.id).order("created_at")),
@@ -78,8 +78,12 @@ export async function createBackend(cfg) {
         q(sb.from("app_settings").select("*").maybeSingle()),
         // How many ClassClaim members are ahead of you on each waitlist (extra info; never blocks loading).
         q(sb.rpc("waitlist_ahead")).catch(() => []),
+        // "Remind me when it opens" (one-time and weekly).
+        q(sb.from("open_reminders").select("*").eq("user_id", user.id).neq("status", "sent")).catch(() => []),
+        q(sb.from("reminder_rules").select("*").eq("user_id", user.id).order("weekday").order("local_time")).catch(() => []),
       ]);
-      return { profile, classes, requests, rules, changes, status, pending, settings: settings ?? {}, ahead: ahead ?? [] };
+      return { profile, classes, requests, rules, changes, status, pending, settings: settings ?? {}, ahead: ahead ?? [],
+        reminders: reminders ?? [], reminderRules: reminderRules ?? [] };
     },
 
     link: () => call("link"),
@@ -105,6 +109,16 @@ export async function createBackend(cfg) {
     addRule: (rule) => q(sb.from("rules").insert(rule).select().single()),
     updateRule: (id, patch) => q(sb.from("rules").update(patch).eq("id", id)),
     deleteRule: (id) => q(sb.from("rules").delete().eq("id", id)),
+    // One-time reminder: set (or set again after cancelling), and cancel.
+    async addReminder(slot_id) {
+      const old = await q(sb.from("open_reminders").select("id").eq("slot_id", slot_id).maybeSingle());
+      return old ? q(sb.from("open_reminders").update({ status: "pending" }).eq("id", old.id))
+        : q(sb.from("open_reminders").insert({ slot_id }));
+    },
+    cancelReminder: (id) => q(sb.from("open_reminders").update({ status: "cancelled" }).eq("id", id)),
+    addReminderRule: (rule) => q(sb.from("reminder_rules").insert(rule).select().single()),
+    deleteReminderRule: (id) => q(sb.from("reminder_rules").delete().eq("id", id)),
+    openReminderTest: () => call("open_reminder_test"),
     setNotify: (id, value) => q(sb.from("profiles").update({ notify_email: value }).eq("id", id)),
     listAccessRequests: () => q(sb.from("access_requests").select("*").order("created_at", { ascending: false }).limit(100)),
     decideRequest: (id, approve) => call("decide", { id, approve, redirect_to: appUrl }),
@@ -121,7 +135,7 @@ function createDemoBackend() {
   let data = null;
   let authCb = () => {};
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
-  const save = () => localStorage.setItem(KEY, JSON.stringify({ requests: data.requests, rules: data.rules }));
+  const save = () => localStorage.setItem(KEY, JSON.stringify({ requests: data.requests, rules: data.rules, reminders: data.reminders, reminderRules: data.reminderRules }));
   const fakeNow = new URLSearchParams(location.search).get("now"); // ?demo&now=… pretends it's that moment
   const now = () => (fakeNow ? new Date(fakeNow) : new Date());
 
@@ -152,6 +166,8 @@ function createDemoBackend() {
       profile: { id: "demo", email: "you@example.com", full_name: "Demo Member", is_admin: new URLSearchParams(location.search).get("demo") === "admin", daily_email: true, morning_email: false, notify_email: true, linked_at: now().toISOString() },
       requests: saved?.requests ?? [],
       rules: saved?.rules ?? [],
+      reminders: saved?.reminders ?? [],
+      reminderRules: saved?.reminderRules ?? [],
       access: [
         { id: "a1", email: "sam@example.com", full_name: "Sam Rivera", status: "pending", created_at: new Date(Date.now() - 2 * 3600e3).toISOString() },
         { id: "a2", email: "jo@example.com", full_name: "Jo Kim", status: "pending", created_at: new Date(Date.now() - 27 * 3600e3).toISOString() },
@@ -172,6 +188,14 @@ function createDemoBackend() {
         if (c.name.toLowerCase() !== r.class_name.toLowerCase() || c.weekday !== r.weekday || c.local_time !== r.local_time) continue;
         if (data.requests.some((q) => q.slot_id === c.slot_id)) continue;
         data.requests.push({ id: uid(), user_id: "demo", slot_id: c.slot_id, rule_id: r.id, join_waitlist: r.join_waitlist, status: "scheduled", message: null, created_at: now().toISOString() });
+      }
+    }
+    for (const r of data.reminderRules) {
+      for (const c of data.classes) {
+        if (c.removed_at || new Date(c.opens_at) <= now()) continue;
+        if (c.name.toLowerCase() !== r.class_name.toLowerCase() || c.weekday !== r.weekday || c.local_time !== r.local_time) continue;
+        if (data.reminders.some((x) => x.slot_id === c.slot_id)) continue;
+        data.reminders.push({ id: uid(), user_id: "demo", slot_id: c.slot_id, rule_id: r.id, status: "pending", created_at: now().toISOString() });
       }
     }
     save();
@@ -207,8 +231,14 @@ function createDemoBackend() {
         const c = data.classes.find((c) => c.slot_id === r.slot_id);
         if (c && new Date(c.opens_at) <= now() && new Date(c.starts_at) > now()) bookNow(r, c);
       }
+      // Pretend reminders went out for anything that has opened.
+      for (const x of data.reminders.filter((x) => x.status === "pending")) {
+        const c = data.classes.find((c) => c.slot_id === x.slot_id);
+        if (c && new Date(c.opens_at) <= now()) x.status = "sent";
+      }
       save();
       return clone({ profile: data.profile, classes: data.classes, requests: data.requests, rules: data.rules, changes: data.changes, status: data.status,
+        reminders: data.reminders.filter((x) => x.status !== "sent"), reminderRules: data.reminderRules,
         pending: data.access.filter((r) => r.status === "pending"), settings: data.settings ?? { show_support: false },
         ahead: data.requests.filter((r) => r.status === "waitlisted").map((r) => ({ slot_id: r.slot_id, ahead: r.slot_id % 3 })) });
     },
@@ -265,6 +295,30 @@ function createDemoBackend() {
       data.rules = data.rules.filter((r) => r.id !== id);
       save();
     },
+    async addReminder(slot_id) {
+      const c = data.classes.find((c) => c.slot_id === slot_id);
+      if (new Date(c.opens_at) <= now()) throw new Error("Booking for this class is already open, so there's nothing to remind you about.");
+      const old = data.reminders.find((x) => x.slot_id === slot_id);
+      if (old) old.status = "pending";
+      else data.reminders.push({ id: uid(), user_id: "demo", slot_id, rule_id: null, status: "pending", created_at: now().toISOString() });
+      save();
+    },
+    async cancelReminder(id) { const x = data.reminders.find((x) => x.id === id); if (x) x.status = "cancelled"; save(); },
+    async addReminderRule(rule) {
+      if (data.reminderRules.some((r) => r.class_name === rule.class_name && r.weekday === rule.weekday && r.local_time === rule.local_time)) {
+        throw new Error("You already get a reminder for that class every week.");
+      }
+      const r = { id: uid(), user_id: "demo", created_at: now().toISOString(), ...rule };
+      data.reminderRules.push(r);
+      materialize();
+      return clone(r);
+    },
+    async deleteReminderRule(id) {
+      data.reminders = data.reminders.filter((x) => x.rule_id !== id);
+      data.reminderRules = data.reminderRules.filter((r) => r.id !== id);
+      save();
+    },
+    async openReminderTest() { throw new Error("Notifications don't work in the demo."); },
     async setNotify(_id, value) { data.profile.notify_email = value; },
     async setDailyEmail(_id, value) { data.profile.daily_email = value; },
     async setMorningEmail(_id, value) { data.profile.morning_email = value; },
