@@ -62,3 +62,23 @@ begin
 end $$;
 revoke execute on function public.admin_insights(int) from public, anon;
 grant execute on function public.admin_insights(int) to authenticated;
+
+-- The 5 AM readings: update just the counts (the snapshot trigger records any change).
+create or replace function public.apply_class_counts(rows jsonb) returns int
+language sql security definer set search_path = '' as $$
+  with u as (
+    update public.classes c
+       set capacity = (r->>'capacity')::int, booked = (r->>'booked')::int, waitlist = (r->>'waitlist')::int
+      from jsonb_array_elements(rows) r
+     where c.slot_id = (r->>'slot_id')::bigint
+       and (c.capacity, c.booked, c.waitlist) is distinct from ((r->>'capacity')::int, (r->>'booked')::int, (r->>'waitlist')::int)
+    returning 1)
+  select count(*)::int from u
+$$;
+revoke execute on function public.apply_class_counts(jsonb) from public, anon, authenticated;
+grant execute on function public.apply_class_counts(jsonb) to service_role;
+
+-- Ask for a reading a few times in the first 45 minutes of every hour; the function only
+-- contacts the class site in the hour booking opens.
+select cron.unschedule('classclaim-peek') where exists (select 1 from cron.job where jobname = 'classclaim-peek');
+select cron.schedule('classclaim-peek', '1,2,3,5,10,15,30,45 * * * *', $$select public.call_classclaim('peek')$$);

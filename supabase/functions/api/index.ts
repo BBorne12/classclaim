@@ -896,6 +896,22 @@ async function sync() {
   return { classes: fresh.length, changes: changes.length, removed: removed.length, newRequests: created ?? 0 };
 }
 
+// Extra readings in the first minutes after booking opens (cron at :01, :02, :03, :05, :10,
+// :15, :30, :45), so the admin's class insights can tell how fast classes fill. It only
+// contacts the class site when a class opened in the last 50 minutes: once a day, around 5 AM.
+async function peek() {
+  if (await bookingPaused()) return { skipped: "ClassClaim is paused" };
+  const nowIso = new Date().toISOString();
+  const { data: opened } = await db.from("classes").select("slot_id").is("removed_at", null)
+    .gte("opens_at", new Date(Date.now() - 50 * 60e3).toISOString()).lte("opens_at", nowIso).limit(1);
+  if (!opened?.length) return { skipped: "nothing opened recently" };
+  const page = await new SuperSaaS("").loadSchedule();
+  const rows = page.classes.map((c) => ({ slot_id: c.slot_id, capacity: c.capacity, booked: c.booked, waitlist: c.waitlist }));
+  const { data: changed, error } = await db.rpc("apply_class_counts", { rows });
+  if (error) throw error;
+  return { checked: rows.length, changed };
+}
+
 async function notifyRemoved(hits: { user_id: string; slot_id: number }[], removed: { slot_id: number; name: string; starts_at: string }[]) {
   if (!hits.length) return;
   const { data: people } = await db.from("profiles").select("id,email,notify_email").in("id", [...new Set(hits.map((h) => h.user_id))]);
@@ -1169,11 +1185,12 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const action = body.action as string;
 
-    if (action === "sync" || action === "run") {
+    if (action === "sync" || action === "run" || action === "peek") {
       // Both jobs are safe to trigger: "run" only books what is already due, and "sync" is
       // limited to once every few minutes. Set CRON_SECRET to lock them down further.
       if (CRON_SECRET && req.headers.get("x-cron-secret") !== CRON_SECRET) throw new HttpError(401, "Not allowed");
       if (action === "run") return json(await run());
+      if (action === "peek") return json(await peek());
       const { data: st } = await db.from("site_status").select("last_sync_at").maybeSingle();
       if (st?.last_sync_at && Date.now() - new Date(st.last_sync_at).getTime() < 5 * 60e3) {
         return json({ skipped: "synced less than 5 minutes ago" });

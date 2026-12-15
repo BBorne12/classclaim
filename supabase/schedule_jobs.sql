@@ -23,5 +23,9 @@ select cron.schedule('classclaim-sync', '17 * * * *', $$select public.call_class
 -- (Most runs find nothing and finish in milliseconds.)
 select cron.schedule('classclaim-run', '* * * * *', $$select public.call_classclaim('run')$$);
 
+-- A few extra readings just after booking opens (for the admin's class insights).
+-- Only contacts the class site in the hour a class opened.
+select cron.schedule('classclaim-peek', '1,2,3,5,10,15,30,45 * * * *', $$select public.call_classclaim('peek')$$);
+
 -- Run a first sync right now:
 select public.call_classclaim('sync');
