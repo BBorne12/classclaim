@@ -225,6 +225,55 @@ function InstallDialog({ onClose }) {
     </div>`;
 }
 
+// Nudge to turn on notifications: first once the account is a few days old, then again a
+// while later if the member said "Not now". Kept per device, since notifications are per device.
+const NOTIFY_FIRST_DAYS = 3;
+const NOTIFY_AGAIN_DAYS = 14;
+const NOTIFY_KEY = "classclaim-notify-prompt";
+const notifyMemo = () => { try { return JSON.parse(localStorage.getItem(NOTIFY_KEY)) || {}; } catch { return {}; } };
+function shouldPromptNotify(push, profile, demo, now) {
+  if (!["off", "needs-install"].includes(push.state)) return false;
+  if (demo && !new URLSearchParams(location.search).has("prompt")) return false; // demo visitors aren't nagged
+  const m = notifyMemo();
+  if (m.never) return false;
+  const age = profile?.created_at ? (now - new Date(profile.created_at)) / 86400e3 : Infinity;
+  if (age < NOTIFY_FIRST_DAYS) return false;
+  return !m.last || (now - m.last) / 86400e3 >= NOTIFY_AGAIN_DAYS;
+}
+
+function NotifyPrompt({ push, run, busy, onInstallHelp, onClose }) {
+  const asked = notifyMemo().asked || 0;
+  const done = (extra = {}) => {
+    localStorage.setItem(NOTIFY_KEY, JSON.stringify({ ...notifyMemo(), asked: asked + 1, last: Date.now(), ...extra }));
+    onClose();
+  };
+  const install = push.state === "needs-install";
+  const item = (icon, text) => html`<li><span class="step-icon"><${Icon} name=${icon} size=${16} /></span><span>${text}</span></li>`;
+  return html`
+    <div class="scrim" onClick=${() => done()}></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="notify-title">
+      <button class="icon-btn dialog-close" onClick=${() => done()} aria-label="Close"><${Icon} name="close" /></button>
+      <div class="auth-icon good"><${Icon} name="bell" size=${24} /></div>
+      <h2 id="notify-title">${asked ? "Still want to turn on notifications?" : "Turn on notifications?"}</h2>
+      <p>Get the most out of ClassClaim. Your phone lets you know:</p>
+      <ul class="install-steps">
+        ${item("check", "When a class is booked, or you're on the waitlist")}
+        ${item("bell", "The moment booking opens for a class you asked to be reminded about")}
+        ${item("clock", html`30 minutes before class, with a one-tap <b>Can't make it</b>`)}
+        ${item("alert", "If a class you're in is moved, cancelled or renamed")}
+      </ul>
+      ${install && html`<p class="fine">On iPhone, add ClassClaim to your Home Screen first, then turn on notifications from the app.</p>`}
+      <button class="btn btn-primary btn-block" disabled=${busy} onClick=${() => {
+        if (install) { done(); onInstallHelp(); return; }
+        done();
+        run(() => push.enable(), "Notifications are on for this device.");
+      }}>${install ? "Show me how" : "Turn on notifications"}</button>
+      <button class="btn btn-ghost btn-block" onClick=${() => done()}>Not now</button>
+      ${asked > 0 && html`<button class="btn btn-ghost btn-block btn-sm" onClick=${() => done({ never: true })}>Don't ask again</button>`}
+      <p class="fine center">You can turn notifications on or off any time in the account menu.</p>
+    </div>`;
+}
+
 const DISCLAIMER = "ClassClaim isn't affiliated with the Monon Community Center. It works with their booking site as it is today, so it could stop working if they make changes. Always check the official schedule for anything important.";
 
 // Optional support, only ever opened from the account menu.
@@ -1150,6 +1199,7 @@ function App({ backend }) {
   const [menu, setMenu] = useState(false);
   const [support, setSupport] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
+  const [notifyPrompt, setNotifyPrompt] = useState(false);
   const installer = useInstall();
   const push = usePush(backend);
   const [syncing, setSyncing] = useState(false);
@@ -1230,6 +1280,14 @@ function App({ backend }) {
       reminderRules: raw.reminderRules ?? [],
     };
   }, [raw]);
+
+  // Suggest notifications a couple of seconds after the app opens, when nothing else is on screen.
+  useEffect(() => {
+    if (!data || notifyPrompt) return;
+    if (!shouldPromptNotify(push, data.profile, backend.mode === "demo", Date.now())) return;
+    const t = setTimeout(() => setNotifyPrompt(true), 2500);
+    return () => clearTimeout(t);
+  }, [!!data, push.state]);
 
   const run = async (fn, okText) => {
     setBusy(true);
@@ -1343,6 +1401,8 @@ function App({ backend }) {
         actions=${actions} onClose=${() => setOpenSlot(null)} />`}
     ${support && html`<${SupportDialog} onClose=${() => setSupport(false)} />`}
     ${installHelp && html`<${InstallDialog} onClose=${() => setInstallHelp(false)} />`}
+    ${notifyPrompt && !openSlot && !installHelp && !support && html`<${NotifyPrompt} push=${push} run=${run} busy=${busy}
+        onInstallHelp=${() => setInstallHelp(true)} onClose=${() => setNotifyPrompt(false)} />`}
     <${Toasts} toasts=${toasts} />`;
 }
 
