@@ -57,7 +57,7 @@ export async function createBackend(cfg) {
       sb.auth.onAuthStateChange((_event, session) => cb(session));
     },
     // Welcome screen: sends a sign-in link if approved, otherwise files or reports an access request.
-    start: (email) => call("start", { email, redirect_to: appUrl }),
+    start: (email, username) => call("start", { email, username: username || undefined, redirect_to: appUrl }),
     signOut: () => sb.auth.signOut(),
     verifyCode: async (email, token) => { const { error } = await sb.auth.verifyOtp({ email, token, type: "email" }); if (error) throw error; },
 
@@ -87,6 +87,7 @@ export async function createBackend(cfg) {
     },
 
     link: () => call("link"),
+    setMononLogin: (username) => call("set_login", { username }),
     syncNow: () => call("sync"),
     setDailyEmail: (id, value) => q(sb.from("profiles").update({ daily_email: value }).eq("id", id)),
     setMorningEmail: (id, value) => q(sb.from("profiles").update({ morning_email: value }).eq("id", id)),
@@ -171,7 +172,7 @@ function createDemoBackend() {
       reminderRules: saved?.reminderRules ?? [],
       access: [
         { id: "a1", email: "sam@example.com", full_name: "Sam Rivera", status: "pending", created_at: new Date(Date.now() - 2 * 3600e3).toISOString() },
-        { id: "a2", email: "jo@example.com", full_name: "Jo Kim", status: "pending", created_at: new Date(Date.now() - 27 * 3600e3).toISOString() },
+        { id: "a2", email: "jo@example.com", full_name: "Jo Kim", supersaas_login: "jokim22", status: "pending", created_at: new Date(Date.now() - 27 * 3600e3).toISOString() },
       ],
       status: { last_sync_at: demo.generated_at, last_sync_ok: true, lead_hours: demo.lead_hours, class_count: classes.length },
       changes: upcoming.length > 40 ? [
@@ -244,6 +245,11 @@ function createDemoBackend() {
         ahead: data.requests.filter((r) => r.status === "waitlisted").map((r) => ({ slot_id: r.slot_id, ahead: r.slot_id % 3 })) });
     },
     async link() { return { full_name: data.profile.full_name, mine: [] }; },
+    async setMononLogin(username) {
+      await new Promise((r) => setTimeout(r, 500));
+      data.profile.supersaas_login = (username || "").trim() || null;
+      return { full_name: data.profile.full_name, mine: [] };
+    },
     async syncNow() { await new Promise((r) => setTimeout(r, 600)); data.status.last_sync_at = now().toISOString(); return {}; },
     async requestClass(slot_id, join_waitlist) {
       const c = data.classes.find((c) => c.slot_id === slot_id);

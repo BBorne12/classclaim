@@ -294,6 +294,37 @@ function SupportDialog({ onClose }) {
     </div>`;
 }
 
+// Members who sign in to the Monon schedule with a username (not their email) set it here.
+function MononLoginDialog({ profile, backend, toast, onDone, onClose }) {
+  const [value, setValue] = useState(profile.supersaas_login || "");
+  const [state, setState] = useState({});
+  const save = async (e, clear = false) => {
+    e?.preventDefault();
+    setState({ busy: true });
+    try {
+      await backend.setMononLogin(clear ? "" : value.trim());
+      toast(clear || !value.trim() ? "ClassClaim will sign in to the Monon schedule with your email." : "Username saved and your Monon account is connected.", "good");
+      onDone();
+    } catch (err) { setState({ error: err.message }); }
+  };
+  return html`
+    <div class="scrim" onClick=${onClose}></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="login-title">
+      <button class="icon-btn dialog-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
+      <h2 id="login-title">Monon schedule login</h2>
+      <p>Most people sign in to the Monon schedule with their email. If you use a <b>username</b> there instead, enter it here so ClassClaim can book for you.</p>
+      <form class="form" onSubmit=${save}>
+        <label>Monon schedule username
+          <input type="text" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username"
+            placeholder=${profile.email} value=${value} onInput=${(e) => setValue(e.target.value)} /></label>
+        <p class="fine">Leave it empty to use your email (<b>${profile.email}</b>).</p>
+        ${state.error && html`<div class="form-error">${state.error}</div>`}
+        <button class="btn btn-primary btn-block" disabled=${state.busy}>${state.busy ? "Checking…" : "Save"}</button>
+      </form>
+      ${profile.supersaas_login && html`<button class="linkish" disabled=${state.busy} onClick=${(e) => save(e, true)}>Use my email instead</button>`}
+    </div>`;
+}
+
 // Light/dark: follows the device until the member picks one; the choice is kept on this device.
 const THEME_KEY = "classclaim-theme";
 const currentTheme = () => document.documentElement.dataset.theme ||
@@ -1114,7 +1145,7 @@ function RequestsView({ backend, toast, onChange, settings, run, busy }) {
           ${pending.map((r) => html`
             <li key=${r.id} class="request">
               <div class="avatar">${(r.full_name || r.email)[0].toUpperCase()}</div>
-              <div class="list-main"><b>${r.full_name || "Name not found"}</b><span>${r.email}</span><span class="fine">Asked ${ago(r.created_at)}</span></div>
+              <div class="list-main"><b>${r.full_name || "Name not found"}</b><span>${r.email}</span>${r.supersaas_login && html`<span>Monon username: ${r.supersaas_login}</span>`}<span class="fine">Asked ${ago(r.created_at)}</span></div>
               <div class="request-actions">
                 <button class="btn btn-primary btn-sm" disabled=${busyId === r.id} onClick=${() => decide(r, true)}><${Icon} name="check" size=${14} />Approve</button>
                 <button class="btn btn-ghost btn-sm" disabled=${busyId === r.id} onClick=${() => decide(r, false)}>Reject</button>
@@ -1140,7 +1171,7 @@ function RequestsView({ backend, toast, onChange, settings, run, busy }) {
           ${members.map((m) => html`
             <li key=${m.id}>
               <div class="avatar">${(m.full_name || m.email)[0].toUpperCase()}</div>
-              <div class="list-main"><b>${m.full_name || "Not linked yet"}${m.is_admin && html` <span class="pill pill-info">Admin</span>`}</b><span>${m.email}</span></div>
+              <div class="list-main"><b>${m.full_name || "Not linked yet"}${m.is_admin && html` <span class="pill pill-info">Admin</span>`}</b><span>${m.email}</span>${m.supersaas_login && html`<span>Monon username: ${m.supersaas_login}</span>`}</div>
               <div class="list-status fine">${m.linked_at ? `active ${ago(m.linked_at)}` : "hasn't signed in yet"}</div>
               ${!m.is_admin && html`<label class="trusted-toggle" title="Trusted members skip the monthly check-in">Trusted
                 <span class="switch sm"><input type="checkbox" checked=${!!m.trusted} disabled=${busy}
@@ -1322,13 +1353,15 @@ function AboutPage({ signedIn }) {
 
 function AuthScreen({ backend }) {
   const [email, setEmail] = useState("");
+  const [username, setUsername] = useState("");
+  const [useName, setUseName] = useState(false);
   const [state, setState] = useState({ step: "form" });
   const demoUrl = location.pathname + "?demo";
   const submit = async (e) => {
     e.preventDefault();
     setState({ step: "busy" });
     try {
-      const r = await backend.start(email.trim());
+      const r = await backend.start(email.trim(), useName ? username.trim() : "");
       setState({ step: r.status, name: r.name });
     } catch (err) {
       setState({ step: "form", error: err.message });
@@ -1384,9 +1417,17 @@ function AuthScreen({ backend }) {
       <h1>Welcome</h1>
       <p>ClassClaim books Monon Community Center fitness classes for you, the moment booking opens.</p>
       <form onSubmit=${submit} class="form">
-        <label>Your Monon class email
+        <label>Your email
           <input type="email" required autocomplete="email" placeholder="you@example.com" value=${email} onInput=${(e) => setEmail(e.target.value)} /></label>
-        <p class="fine">Use the <b>exact same email</b> you use to sign up for classes at the Monon Center.</p>
+        ${useName ? html`
+          <label>Monon schedule username
+            <input type="text" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username"
+              placeholder="The name you sign in with" value=${username} onInput=${(e) => setUsername(e.target.value)} /></label>
+          <p class="fine">Enter the <b>exact username</b> you sign in with on the Monon class schedule. We'll use your email for sign-in codes and reminders.
+            <button type="button" class="inline-link" onClick=${() => setUseName(false)}>I sign in with my email</button></p>`
+        : html`
+          <p class="fine">Use the <b>exact same email</b> you use to sign up for classes at the Monon Center.
+            <button type="button" class="inline-link" onClick=${() => setUseName(true)}>I sign in there with a username</button></p>`}
         ${state.error && html`<div class="form-error">${state.error}</div>`}
         <button class="btn btn-primary btn-block" disabled=${state.step === "busy"}>
           ${state.step === "busy" ? "Checking…" : "Continue"}</button>
@@ -1435,6 +1476,7 @@ function App({ backend }) {
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState(false);
   const [support, setSupport] = useState(false);
+  const [loginDlg, setLoginDlg] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
   const [notifyPrompt, setNotifyPrompt] = useState(false);
   const installer = useInstall();
@@ -1612,6 +1654,7 @@ function App({ backend }) {
               <span class="switch sm"><input type="checkbox" checked=${!!data.profile.morning_email}
                 onChange=${(e) => run(() => backend.setMorningEmail(data.profile.id, e.target.checked), e.target.checked ? "You'll get the day's classes each morning at 5 AM." : "Morning emails turned off.")} /><span></span></span></label>`}
             ${!installer.hidden && html`<button class="menu-item" onClick=${() => { setMenu(false); installer.install(() => setInstallHelp(true)); }}><${Icon} name="download" />Install as an app</button>`}
+            <button class="menu-item" onClick=${() => { setMenu(false); setLoginDlg(true); }}><${Icon} name="user" />Monon schedule login<span class="menu-hint">${data.profile.supersaas_login || "Email"}</span></button>
             <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
             <a class="menu-item" href="#/about" onClick=${() => setMenu(false)}><${Icon} name="info" />How it works & privacy</a>
             ${CFG.venmoUser && data.settings?.show_support && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
@@ -1625,7 +1668,7 @@ function App({ backend }) {
       ${data.settings?.booking_paused && html`<div class="notice bad"><${Icon} name="pause" /><span>ClassClaim is paused right now, so it isn't booking anything. Please use the <a href=${CFG.scheduleUrl} target="_blank" rel="noopener">official schedule</a> for now.</span></div>`}
       ${linking && html`<div class="notice ${linking.state === "error" ? "bad" : ""}">
         ${linking.state === "busy" ? html`<div class="spinner sm"></div> Connecting to your SuperSaaS account…`
-          : html`<${Icon} name="alert" /> ${linking.message} <button class="btn btn-ghost btn-sm" onClick=${() => setLinking(null) || reload()}>Retry</button>`}
+          : html`<${Icon} name="alert" /> ${linking.message} <button class="btn btn-ghost btn-sm" onClick=${() => setLoginDlg(true)}>Set username</button> <button class="btn btn-ghost btn-sm" onClick=${() => setLinking(null) || reload()}>Retry</button>`}
       </div>`}
       ${page === "plan" ? html`<${PlanView} data=${data} now=${now} onOpen=${setOpenSlot} actions=${actions} busy=${busy} />`
         : page === "changes" ? html`<${ChangesView} data=${data} onOpen=${setOpenSlot} />`
@@ -1638,6 +1681,8 @@ function App({ backend }) {
     ${openSlot && html`<${ClassPanel} c=${data.classBySlot.get(openSlot)} data=${data} now=${now} busy=${busy}
         actions=${actions} onClose=${() => setOpenSlot(null)} />`}
     ${support && html`<${SupportDialog} onClose=${() => setSupport(false)} />`}
+    ${loginDlg && html`<${MononLoginDialog} profile=${data.profile} backend=${backend} toast=${toast} onClose=${() => setLoginDlg(false)}
+      onDone=${() => { setLoginDlg(false); setLinking(null); reload(); }} />`}
     ${installHelp && html`<${InstallDialog} onClose=${() => setInstallHelp(false)} />`}
     ${notifyPrompt && !openSlot && !installHelp && !support && html`<${NotifyPrompt} push=${push} run=${run} busy=${busy}
         onInstallHelp=${() => setInstallHelp(true)} onClose=${() => setNotifyPrompt(false)} />`}

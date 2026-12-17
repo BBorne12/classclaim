@@ -537,3 +537,7 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
   .ins-num { min-width: 84px; }
   .fillbar { width: 84px; }
 }
+
+/* A small text button inside a line of help text */
+.inline-link { display: inline; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.dialog .form { margin-top: 6px; }

@@ -89,6 +89,13 @@ function parseSchedulePage(html) {
     const v = nameInput.match(/value="([^"]*)"/);
     if (v && v[1].trim()) fullName = decodeEntities(v[1]).trim();
   }
+  // The email on the signed-in Monon account (the booking form is prefilled with it).
+  let accountEmail: string | null = null;
+  const emailInput = grab(/(<input[^>]*name="booking\[email\]"[^>]*>)/);
+  if (emailInput) {
+    const v = emailInput.match(/value="([^"]*)"/);
+    if (v && v[1].trim()) accountEmail = decodeEntities(v[1]).trim();
+  }
 
   const classes = rows.map((a) => {
     const rawDesc = String(a[8] ?? "").replace(/\r\n/g, "\n");
@@ -126,6 +133,7 @@ function parseSchedulePage(html) {
     rpId: num("rp_id"),
     token: num("token"),
     fullName,
+    accountEmail,
     leadHours,
     openTimes,
   };
@@ -143,7 +151,13 @@ function extractFlash(html) {
 class SuperSaaS {
   cookies = new Map<string, string>();
   page: ReturnType<typeof parseSchedulePage> | null = null;
-  constructor(public email: string) {}
+  // login: what the member types to sign in to the Monon schedule (their email, or a username).
+  constructor(public login: string) {}
+
+  // The email SuperSaaS has on file for this account, falling back to the login itself.
+  get email() {
+    return this.page?.accountEmail || this.login;
+  }
 
   private get loginUrl() {
     return SCHEDULE_URL.replace("/schedule/", "/schedule/login/");
@@ -186,12 +200,18 @@ class SuperSaaS {
     return this.page;
   }
 
-  async login() {
+  async signIn() {
     await this.request(this.loginUrl);
-    await this.request(this.loginUrl, { method: "POST", form: { name: this.email, remember: "-" } });
+    await this.request(this.loginUrl, { method: "POST", form: { name: this.login, remember: "-" } });
     const page = await this.loadSchedule();
     if (!page.role || !page.fullName) {
-      throw new Error("SuperSaaS did not accept this email. Make sure you have an account on the schedule site.");
+      throw new Error(isEmail(this.login)
+        ? "SuperSaaS did not accept this email. If you sign in to the Monon schedule with a username, add it from the account menu."
+        : "SuperSaaS did not accept this username. Check it matches the one you use on the Monon schedule.");
+    }
+    if (!isEmail(this.login)) {
+      // Username accounts are new to ClassClaim: note what the booking form held, to confirm bookings will match.
+      console.log("username sign-in", JSON.stringify({ login: this.login, accountEmail: page.accountEmail ? "present" : "missing" }));
     }
     return page;
   }
@@ -220,8 +240,8 @@ class SuperSaaS {
     const r = await this.request(`/ajax/cap_slot/${p.rpId}?slot=${slotId}&token=${p.token}`, { ajax: true });
     let data: { b?: unknown[][] };
     try { data = JSON.parse(r.html); } catch { return null; }
-    const me = this.email.toLowerCase();
-    const row = (data.b ?? []).find((b) => b.some((v) => typeof v === "string" && v.toLowerCase() === me));
+    const mine = new Set([this.email, this.login].map((x) => x.toLowerCase()));
+    const row = (data.b ?? []).find((b) => b.some((v) => typeof v === "string" && mine.has(v.toLowerCase())));
     return row ? Number(row[0]) : null;
   }
 
@@ -930,7 +950,10 @@ async function notifyRemoved(hits: { user_id: string; slot_id: number }[], remov
 
 type Req = { id: string; user_id: string; slot_id: number; join_waitlist: boolean };
 type Klass = { slot_id: number; name: string; starts_at: string; opens_at: string };
-type Profile = { id: string; email: string; full_name: string | null; notify_email: boolean };
+type Profile = { id: string; email: string; full_name: string | null; notify_email: boolean; supersaas_login?: string | null };
+
+// What this member types to sign in to the Monon schedule: a username if they gave one, else their email.
+const mononLogin = (p: { email: string; supersaas_login?: string | null }) => p.supersaas_login || p.email;
 
 async function finish(r: Req, patch: Record<string, unknown>) {
   await db.from("requests").update({ ...patch, completed_at: new Date().toISOString() }).eq("id", r.id);
@@ -988,7 +1011,7 @@ async function run() {
   if (!due.length) return { processed: 0, reminded: await reminding, opening: await opening };
 
   const [{ data: people }, { data: klasses }] = await Promise.all([
-    db.from("profiles").select("id,email,full_name,notify_email").in("id", [...new Set(due.map((r) => r.user_id))]),
+    db.from("profiles").select("id,email,full_name,notify_email,supersaas_login").in("id", [...new Set(due.map((r) => r.user_id))]),
     db.from("classes").select("slot_id,name,starts_at,opens_at").in("slot_id", [...new Set(due.map((r) => r.slot_id))]),
   ]);
 
@@ -1001,9 +1024,9 @@ async function run() {
       await Promise.all(reqs.map((r) => finish(r, { status: "failed", message: "Account isn't linked to SuperSaaS yet." })));
       return reqs.length;
     }
-    const ss = new SuperSaaS(person.email);
+    const ss = new SuperSaaS(mononLogin(person));
     try {
-      await ss.login(); // log in before the window opens so the booking itself is instant
+      await ss.signIn(); // log in before the window opens so the booking itself is instant
     } catch (e) {
       await Promise.all(reqs.map((r) => finish(r, { status: "failed", message: String((e as Error).message) })));
       return reqs.length;
@@ -1027,8 +1050,8 @@ async function run() {
 // Signed-in actions
 
 async function linkAccount(me: Profile) {
-  const ss = new SuperSaaS(me.email);
-  const page = await ss.login();
+  const ss = new SuperSaaS(mononLogin(me));
+  const page = await ss.signIn();
   await db.from("profiles").update({ full_name: page.fullName, linked_at: new Date().toISOString() }).eq("id", me.id);
   await reconcile(me.id, page.mine);
   return { full_name: page.fullName, mine: page.mine };
@@ -1081,8 +1104,8 @@ async function requestClass(me: Profile, slotId: number, joinWaitlist: boolean) 
     .eq("id", r.id).eq("status", "scheduled").select().single();
   if (!claimed) return { status: "in_progress" };
   if (!me.full_name) await linkAccount(me).then((x) => (me.full_name = x.full_name));
-  const ss = new SuperSaaS(me.email);
-  await ss.login();
+  const ss = new SuperSaaS(mononLogin(me));
+  await ss.signIn();
   return await bookOne(ss, me, claimed as Req, k as Klass, { waitForOpen: false });
 }
 
@@ -1093,8 +1116,8 @@ async function cancelClass(me: Profile, slotId: number, via: "app" | "link" = "a
     await db.from("requests").update({ status: "skipped", completed_at: now, message: "You turned off auto-booking for this class." }).eq("id", r.id);
     return { status: "skipped" };
   }
-  const ss = new SuperSaaS(me.email);
-  await ss.login();
+  const ss = new SuperSaaS(mononLogin(me));
+  await ss.signIn();
   if (!ss.page!.mine.includes(slotId)) {
     if (r) await db.from("requests").update({ status: "cancelled", completed_at: now, message: "Not registered on SuperSaaS." }).eq("id", r.id);
     return { status: "cancelled" };
@@ -1122,14 +1145,38 @@ async function sendLink(addr: string, redirectTo?: string) {
   }
 }
 
-async function createAccount(addr: string, fullName: string | null) {
+async function createAccount(addr: string, fullName: string | null, login: string | null = null) {
   const { error } = await db.auth.admin.createUser({ email: addr, email_confirm: true });
   if (error && !/already/i.test(error.message)) throw new HttpError(500, error.message);
   if (fullName) await db.from("profiles").update({ full_name: fullName }).eq("email", addr).is("full_name", null);
+  if (login) await db.from("profiles").update({ supersaas_login: login }).eq("email", addr).is("supersaas_login", null);
+}
+
+// A Monon schedule username, cleaned up; null when it's blank or just the member's email.
+function cleanLogin(raw: unknown, email: string): string | null {
+  if (typeof raw !== "string") return null;
+  const v = raw.trim();
+  if (!v || v.toLowerCase() === email) return null;
+  if (v.length > 100) throw new HttpError(400, "That username is too long.");
+  return v;
+}
+
+// A member adds, changes or clears their Monon username. Checked against the schedule before saving.
+async function setMononLogin(me: Profile, raw: unknown) {
+  const login = cleanLogin(raw, me.email.toLowerCase());
+  try {
+    await new SuperSaaS(login ?? me.email).signIn();
+  } catch {
+    throw new HttpError(404, login
+      ? "The Monon schedule didn't accept that username. Check it matches the one you sign in with there."
+      : "The Monon schedule didn't accept your email. If you sign in there with a username, enter it here.");
+  }
+  await db.from("profiles").update({ supersaas_login: login }).eq("id", me.id);
+  return await linkAccount({ ...me, supersaas_login: login });
 }
 
 // The welcome screen: what should happen for this email?
-async function start(email: unknown, redirectTo: unknown) {
+async function start(email: unknown, redirectTo: unknown, username?: unknown) {
   if (!isEmail(email)) throw new HttpError(400, "Please enter a valid email address.");
   const addr = email.trim().toLowerCase();
 
@@ -1143,27 +1190,30 @@ async function start(email: unknown, redirectTo: unknown) {
   if (request?.status === "pending") return { status: "pending", name: request.full_name };
   if (request?.status === "rejected") return { status: "rejected" };
   if (request?.status === "approved") {
-    await createAccount(addr, request.full_name);
+    await createAccount(addr, request.full_name, request.supersaas_login);
     await sendLink(addr, redirectFor(redirectTo));
     return { status: "link_sent" };
   }
 
   // New here: the email must belong to an account on the class site.
   if (await bookingPaused()) throw new HttpError(503, "New sign-ups are paused right now. Please try again later.");
+  const login = cleanLogin(username, addr);
   let fullName: string | null = null;
   try {
-    fullName = (await new SuperSaaS(addr).login()).fullName ?? null;
+    fullName = (await new SuperSaaS(login ?? addr).signIn()).fullName ?? null;
   } catch {
-    throw new HttpError(404, "We couldn't find a Monon class account for that email. Use the exact email you use to sign up for classes.");
+    throw new HttpError(404, login
+      ? "We couldn't find a Monon class account with that username. Use the exact username you sign in with on the Monon schedule."
+      : "We couldn't find a Monon class account for that email. If you sign in to the Monon schedule with a username, tap \"I use a username\" and enter it.");
   }
-  const { error } = await db.from("access_requests").insert({ email: addr, full_name: fullName });
+  const { error } = await db.from("access_requests").insert({ email: addr, full_name: fullName, supersaas_login: login });
   if (error && !/duplicate/i.test(error.message)) throw new HttpError(500, error.message);
-  if (!error) await notifyAdminsOfRequest(fullName, addr).catch((e) => console.error("admin notice failed", e));
+  if (!error) await notifyAdminsOfRequest(fullName, addr, login).catch((e) => console.error("admin notice failed", e));
   return { status: "requested", name: fullName };
 }
 
 // Someone new is waiting: tell each admin with a notification and an email.
-async function notifyAdminsOfRequest(fullName: string | null, email: string) {
+async function notifyAdminsOfRequest(fullName: string | null, email: string, login: string | null = null) {
   const { data: admins } = await db.from("profiles").select("id,email,full_name,notify_email").eq("is_admin", true);
   const url = `${APP_URL}#/requests`;
   const who = fullName || email;
@@ -1172,7 +1222,7 @@ async function notifyAdminsOfRequest(fullName: string | null, email: string) {
       url, tag: `access-${email}`, actions: [{ action: "review", title: "Review", url }] }).catch((e) => console.error("admin push failed", e));
     if (!RESEND_API_KEY || !EMAIL_FROM) return;
     const inner = `<p style="font-size:15px">Someone asked to join ClassClaim and is waiting for you:</p>
-      <p style="font-size:16px;margin:14px 0"><b>${esc(fullName || "Name not found")}</b><br><span style="color:#4a4f59;font-size:14px">${esc(email)}</span></p>
+      <p style="font-size:16px;margin:14px 0"><b>${esc(fullName || "Name not found")}</b><br><span style="color:#4a4f59;font-size:14px">${esc(email)}</span>${login ? `<br><span style="color:#4a4f59;font-size:14px">Monon username: ${esc(login)}</span>` : ""}</p>
       <p style="margin:18px 0">${btn(url, "Review the request", true)}</p>
       <p style="color:#4a4f59;font-size:13px">They were found on the Monon class site. Approving emails them a sign-in link.</p>`;
     await sendEmail(a.email, `${who} is waiting for approval`, emailShell(a, inner, "You get this because you're a ClassClaim admin."),
@@ -1186,7 +1236,7 @@ async function decide(me: Profile & { is_admin: boolean }, id: unknown, approve:
   const { data: request } = await db.from("access_requests").select("*").eq("id", String(id)).maybeSingle();
   if (!request) throw new HttpError(404, "That request no longer exists.");
   if (approve) {
-    await createAccount(request.email, request.full_name);
+    await createAccount(request.email, request.full_name, request.supersaas_login);
     await sendLink(request.email, redirectFor(redirectTo));
   }
   const { error } = await db.from("access_requests")
@@ -1217,7 +1267,7 @@ Deno.serve(async (req) => {
       }
       return json(await sync());
     }
-    if (action === "start") return json(await start(body.email, body.redirect_to));
+    if (action === "start") return json(await start(body.email, body.redirect_to, body.username));
     if (action === "digest") return json(await digest());
     if (action === "email_peek") return json(await emailPeek(body.token));
     if (action === "email_apply") return json(await emailApply(body.token));
@@ -1247,6 +1297,8 @@ Deno.serve(async (req) => {
         if (!c) throw new HttpError(404, "No upcoming class to use for the test.");
         return json({ via: await openReminder({ ...c, user_id: me.id, email: me.email } as DueReminder, true), class: c.name });
       }
+      case "set_login":
+        return json(await setMononLogin(me, body.username));
       case "decide":
         return json(await decide(me, body.id, body.approve === true, body.redirect_to));
       default:
