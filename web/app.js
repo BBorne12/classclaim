@@ -316,7 +316,7 @@ function MononLoginDialog({ profile, backend, toast, onDone, onClose }) {
       <form class="form" onSubmit=${save}>
         <label>Monon schedule username
           <input type="text" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username"
-            placeholder=${profile.email} value=${value} onInput=${(e) => setValue(e.target.value)} /></label>
+            placeholder="Your Monon username" value=${value} onInput=${(e) => setValue(e.target.value)} /></label>
         <p class="fine">Leave it empty to use your email (<b>${profile.email}</b>).</p>
         ${state.error && html`<div class="form-error">${state.error}</div>`}
         <button class="btn btn-primary btn-block" disabled=${state.busy}>${state.busy ? "Checking…" : "Save"}</button>
@@ -1423,11 +1423,9 @@ function AuthScreen({ backend }) {
           <label>Monon schedule username
             <input type="text" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username"
               placeholder="The name you sign in with" value=${username} onInput=${(e) => setUsername(e.target.value)} /></label>
-          <p class="fine">Enter the <b>exact username</b> you sign in with on the Monon class schedule. We'll use your email for sign-in codes and reminders.
-            <button type="button" class="inline-link" onClick=${() => setUseName(false)}>I sign in with my email</button></p>`
+          <p class="fine">Enter the <b>exact username</b> you sign in with on the Monon class schedule. We'll use your email for sign-in codes and reminders.${" "}<button type="button" class="inline-link" onClick=${() => setUseName(false)}>I sign in with my email</button></p>`
         : html`
-          <p class="fine">Use the <b>exact same email</b> you use to sign up for classes at the Monon Center.
-            <button type="button" class="inline-link" onClick=${() => setUseName(true)}>I use a username</button></p>`}
+          <p class="fine">Use the <b>exact same email</b> you use to sign up for classes at the Monon Center.${" "}<button type="button" class="inline-link" onClick=${() => setUseName(true)}>I use a username</button></p>`}
         ${state.error && html`<div class="form-error">${state.error}</div>`}
         <button class="btn btn-primary btn-block" disabled=${state.step === "busy"}>
           ${state.step === "busy" ? "Checking…" : "Continue"}</button>

@@ -174,7 +174,7 @@ function createDemoBackend() {
         { id: "a1", email: "sam@example.com", full_name: "Sam Rivera", status: "pending", created_at: new Date(Date.now() - 2 * 3600e3).toISOString() },
         { id: "a2", email: "jo@example.com", full_name: "Jo Kim", supersaas_login: "jokim22", status: "pending", created_at: new Date(Date.now() - 27 * 3600e3).toISOString() },
       ],
-      status: { last_sync_at: demo.generated_at, last_sync_ok: true, lead_hours: demo.lead_hours, class_count: classes.length },
+      status: { last_sync_at: new Date(Date.now() - 12 * 60e3).toISOString(), last_sync_ok: true, lead_hours: demo.lead_hours, class_count: classes.length },
       changes: upcoming.length > 40 ? [
         { id: 1, slot_id: sample(12).slot_id, class_name: sample(12).name, starts_at: sample(12).starts_at, kind: "instructor", old_value: "Sam", new_value: sample(12).instructor, detected_at: new Date(Date.now() - 3 * 3600e3).toISOString(), sample: true },
         { id: 2, slot_id: -1, class_name: sample(30).name, starts_at: sample(30).starts_at, kind: "removed", old_value: null, new_value: null, detected_at: new Date(Date.now() - 26 * 3600e3).toISOString(), sample: true },
