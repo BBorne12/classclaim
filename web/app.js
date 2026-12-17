@@ -1427,7 +1427,7 @@ function AuthScreen({ backend }) {
             <button type="button" class="inline-link" onClick=${() => setUseName(false)}>I sign in with my email</button></p>`
         : html`
           <p class="fine">Use the <b>exact same email</b> you use to sign up for classes at the Monon Center.
-            <button type="button" class="inline-link" onClick=${() => setUseName(true)}>I sign in there with a username</button></p>`}
+            <button type="button" class="inline-link" onClick=${() => setUseName(true)}>I use a username</button></p>`}
         ${state.error && html`<div class="form-error">${state.error}</div>`}
         <button class="btn btn-primary btn-block" disabled=${state.step === "busy"}>
           ${state.step === "busy" ? "Checking…" : "Continue"}</button>
