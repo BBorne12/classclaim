@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
-import { useState, useEffect, useMemo, useCallback } from "https://esm.sh/preact@10.24.3/hooks";
+import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261218b";
-import { computeBadges } from "./badges.js?v=20261218b";
+import { createBackend } from "./backend.js?v=20261218c";
+import { computeBadges } from "./badges.js?v=20261218c";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -200,6 +200,7 @@ function usePush(backend) {
 }
 
 function InstallDialog({ onClose }) {
+  useModal(onClose);
   const step = (icon, text) => html`<li><span class="step-icon"><${Icon} name=${icon} size=${16} /></span><span>${text}</span></li>`;
   const ios = isIOS(), android = isAndroid();
   return html`
@@ -280,6 +281,7 @@ const DISCLAIMER = "ClassClaim isn't affiliated with the Monon Community Center.
 
 // Optional support, only ever opened from the account menu.
 function SupportDialog({ onClose }) {
+  useModal(onClose);
   const user = CFG.venmoUser;
   const venmo = `https://venmo.com/?txn=pay&recipients=${encodeURIComponent(user)}&note=${encodeURIComponent("ClassClaim")}`;
   return html`
@@ -297,6 +299,7 @@ function SupportDialog({ onClose }) {
 
 // Members who sign in to the Monon schedule with a username (not their email) set it here.
 function MononLoginDialog({ profile, backend, toast, onDone, onClose }) {
+  useModal(onClose);
   const [value, setValue] = useState(profile.supersaas_login || "");
   const [state, setState] = useState({});
   const save = async (e, clear = false) => {
@@ -511,13 +514,80 @@ function ScheduleView({ data, now, onOpen, filters, setFilters }) {
 // ---------------------------------------------------------------------------
 // Class details panel
 
+// Open pop-ups add a history entry, so the phone's Back gesture or the browser's
+// Back button closes the pop-up instead of leaving the page. Also locks the page
+// behind it from scrolling, and closes on Escape.
+function useModal(onClose) {
+  useEffect(() => {
+    let popped = false;
+    history.pushState({ ccModal: true }, "");
+    const onPop = () => { popped = true; onClose(); };
+    const onKey = (e) => e.key === "Escape" && onClose();
+    addEventListener("popstate", onPop);
+    addEventListener("keydown", onKey);
+    document.documentElement.classList.add("modal-open");
+    return () => {
+      removeEventListener("popstate", onPop);
+      removeEventListener("keydown", onKey);
+      document.documentElement.classList.remove("modal-open");
+      if (!popped && history.state?.ccModal) history.back();
+    };
+  }, []);
+}
+
+// On phones the class panel is a bottom sheet: drag it down (from its top, or
+// anywhere once it's scrolled to the top) to close it.
+function useSwipeToClose(ref, onClose) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let y0 = null, dy = 0, t0 = 0, dragging = false;
+    const phone = () => matchMedia("(max-width: 720px)").matches;
+    const start = (e) => {
+      if (!phone() || e.touches.length !== 1 || el.scrollTop > 0) return;
+      if (e.target.closest("input, select, textarea")) return;
+      y0 = e.touches[0].clientY; dy = 0; t0 = Date.now(); dragging = false;
+    };
+    const move = (e) => {
+      if (y0 == null) return;
+      dy = e.touches[0].clientY - y0;
+      if (!dragging && (dy < 6 || el.scrollTop > 0)) { if (dy < 0) y0 = null; return; }
+      dragging = true;
+      e.preventDefault();
+      el.style.transition = "none";
+      el.style.transform = `translateY(${Math.max(0, dy)}px)`;
+    };
+    const end = () => {
+      if (y0 == null) return;
+      y0 = null;
+      if (!dragging) return;
+      const fast = dy > 40 && dy / Math.max(1, Date.now() - t0) > 0.5;
+      el.style.transition = "transform .2s ease-out";
+      if (dy > el.offsetHeight * 0.25 || dy > 140 || fast) {
+        el.style.transform = "translateY(100%)";
+        setTimeout(onClose, 180);
+      } else {
+        el.style.transform = "";
+      }
+    };
+    el.addEventListener("touchstart", start, { passive: true });
+    el.addEventListener("touchmove", move, { passive: false });
+    el.addEventListener("touchend", end);
+    el.addEventListener("touchcancel", end);
+    return () => {
+      el.removeEventListener("touchstart", start);
+      el.removeEventListener("touchmove", move);
+      el.removeEventListener("touchend", end);
+      el.removeEventListener("touchcancel", end);
+    };
+  }, []);
+}
+
 function ClassPanel({ c, data, now, busy, actions, onClose }) {
   const [waitlist, setWaitlist] = useState(true);
-  useEffect(() => {
-    const onKey = (e) => e.key === "Escape" && onClose();
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, []);
+  const sheet = useRef(null);
+  useModal(onClose);
+  useSwipeToClose(sheet, onClose);
   if (!c) return null;
   const req = data.reqBySlot.get(c.slot_id);
   const rule = data.ruleByKey.get(ruleKey(c.name, c.weekday, c.local_time));
@@ -566,8 +636,9 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
 
   return html`
     <div class="scrim" onClick=${onClose}></div>
-    <aside class="panel" role="dialog" aria-label=${c.name} style=${{ "--fc": f.color }}>
-      <button class="icon-btn panel-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
+    <aside class="panel" ref=${sheet} role="dialog" aria-modal="true" aria-label=${c.name} style=${{ "--fc": f.color }}>
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <button class="icon-btn panel-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" size=${20} /></button>
       <div class="panel-format"><span class="dot"></span>${f.label}</div>
       <h2>${c.name}</h2>
       <div class="panel-facts">
