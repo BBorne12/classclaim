@@ -15,9 +15,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <script>addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); window.__installEvt = e; });</script>
   <script>try { var t = localStorage.getItem("classclaim-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
-  <link rel="stylesheet" href="./styles.css" />
-  <script src="./config.js"></script>
-  <script type="module" src="./app.js"></script>
+  <!-- ?v= marks which version of each file belongs together; change it on every deploy (same value everywhere) -->
+  <link rel="stylesheet" href="./styles.css?v=20261218b" />
+  <script src="./config.js?v=20261218b"></script>
+  <script type="module" src="./app.js?v=20261218b"></script>
 </head>
 <body>
   <div id="app"><div class="loading"><div class="spinner"></div></div></div>

@@ -8,6 +8,9 @@
 // or paste this file into the Supabase dashboard's Edge Function editor.
 
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
+// The same badge rules the app uses (web/badges.js), pinned to a commit so the two can't drift by surprise.
+// When web/badges.js changes, update this commit too.
+import { computeBadges } from "https://cdn.jsdelivr.net/gh/BBorne12/classclaim@4e8740c74b8728163b1d79afd00f58074d392b77/web/badges.js";
 
 const SCHEDULE_URL = Deno.env.get("SCHEDULE_URL") ??
   "https://www.supersaas.com/schedule/Monon_Community_Center/Group_Fitness_Schedule";
@@ -433,7 +436,11 @@ async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string
   const since = new Date(Date.now() - 24 * 3600e3).toISOString();
   const { data: changes } = await db.from("class_changes").select("slot_id,kind,old_value,new_value,class_name,starts_at")
     .in("slot_id", ids.length ? ids : [-1]).gte("detected_at", since);
-  if (!opts.always && !classes?.length && !changes?.length) return false;
+  // New badges not yet mentioned in an email (evening only; at most a week old).
+  const { data: newBadges } = morning ? { data: [] } : await db.from("badge_awards").select("badge,level,title,detail")
+    .eq("user_id", p.id).eq("quiet", false).is("emailed_at", null).gte("awarded_at", new Date(Date.now() - 7 * 86400e3).toISOString());
+  const badgeLines = (newBadges ?? []).filter((a) => !(newBadges ?? []).some((o) => o.badge === a.badge && o.level > a.level));
+  if (!opts.always && !classes?.length && !changes?.length && !badgeLines.length) return false;
 
   const statusOf = new Map((reqs ?? []).map((r) => [r.slot_id, r.status]));
   const standInFor = new Map((reqs ?? []).filter((r) => r.stand_in_for).map((r) => [r.slot_id, r.stand_in_for as string]));
@@ -464,12 +471,19 @@ async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string
     <p style="font-size:15px">${first ? `Hi ${esc(first)},` : "Hi,"} here's what you have ${when}, <b>${esc(day)}</b>.</p>
     ${rows.length ? `<table style="width:100%;border-collapse:collapse">${rows.join("")}</table>` : `<p style="color:#4a4f59">Nothing on your schedule for ${when}.</p>`}
     ${changeText.length ? `<p style="margin-top:18px;font-weight:700">Changes to your classes</p><ul style="color:#4a4f59;padding-left:18px">${changeText.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
+    ${badgeLines.length ? `<p style="margin-top:18px;font-weight:700">New badge${badgeLines.length === 1 ? "" : "s"}</p><ul style="color:#4a4f59;padding-left:18px">${badgeLines.map((a) => `<li><b style="color:#16181d">${esc(a.title)}</b>: ${esc(a.detail)}</li>`).join("")}</ul><p style="margin:6px 0 0"><a href="${APP_URL}#/badges" style="color:#3b5bdb;font-weight:600;text-decoration:none">See your badges</a></p>` : ""}
     <p style="margin-top:22px"><a href="${APP_URL}" style="color:#3b5bdb;font-weight:600;text-decoration:none">Open ClassClaim</a></p>
     <p style="color:#8b909b;font-size:12px;margin-top:26px">${morning ? "You get this each morning you have classes that day." : "You get this each evening you have classes the next day."} <a href="${stop}" style="color:#8b909b">Stop these emails</a></p></div>`;
   const text = `Here's what you have ${when}, ${day}.\n\n${lines.join("\n\n") || `Nothing on your schedule for ${when}.`}` +
-    `${changeText.length ? `\n\nChanges:\n- ${changeText.join("\n- ")}` : ""}\n\nOpen ClassClaim: ${APP_URL}\nStop these emails: ${stop}`;
+    `${changeText.length ? `\n\nChanges:\n- ${changeText.join("\n- ")}` : ""}` +
+    `${badgeLines.length ? `\n\nNew badges:\n- ${badgeLines.map((a) => `${a.title}: ${a.detail}`).join("\n- ")}\nSee your badges: ${APP_URL}#/badges` : ""}` +
+    `\n\nOpen ClassClaim: ${APP_URL}\nStop these emails: ${stop}`;
   const count = classes?.length ?? 0;
-  await sendEmail(p.email, count ? `${morning ? "Today" : "Tomorrow"}: ${count} class${count === 1 ? "" : "es"}` : "Your ClassClaim summary", html, text, stop);
+  await sendEmail(p.email, count ? `${morning ? "Today" : "Tomorrow"}: ${count} class${count === 1 ? "" : "es"}`
+    : badgeLines.length ? `New badge${badgeLines.length === 1 ? "" : "s"}: ${badgeLines.map((a) => a.title).join(", ")}` : "Your ClassClaim summary", html, text, stop);
+  if (newBadges?.length) {
+    await db.from("badge_awards").update({ emailed_at: new Date().toISOString() }).eq("user_id", p.id).is("emailed_at", null);
+  }
   return true;
 }
 
@@ -481,7 +495,60 @@ const localDay = (offset = 0) => {
 
 async function digest() {
   const checkin = await checkins().catch((e) => { console.error("check-ins failed", e); return { error: String(e) }; });
-  return { checkin, ...(await emailDigest()) };
+  const badges = await badgeCheck().catch((e) => { console.error("badge check failed", e); return { error: String(e) }; });
+  return { checkin, badges, ...(await emailDigest()) };
+}
+
+// ---------------------------------------------------------------------------
+// Badges: checked every hour with the app's own rules. A notification for each new one, and a line
+// in the next evening email. The first check for a member records what they already had, quietly.
+
+const BADGE_FORMATS = { 1: { label: "Cardio" }, 2: { label: "Mind/Body" }, 4: { label: "Strength" }, 10: { label: "Aqua" }, 14: { label: "Seniors" } };
+type BadgeInfo = { id: string; emoji: string; name: string; level: number; levels: number; descs: string[]; earnedOn: string | null };
+
+async function badgeCheck() {
+  const { data: people } = await db.from("profiles").select("id,badges_started_at");
+  let recorded = 0, announced = 0;
+  for (const p of people ?? []) {
+    try {
+      const { data: history, error } = await db.rpc("class_history_for", { uid: p.id });
+      if (error) throw error;
+      const { badges } = computeBadges(history ?? [], { now: new Date(), formats: BADGE_FORMATS }) as { badges: BadgeInfo[] };
+      const { data: have } = await db.from("badge_awards").select("badge,level").eq("user_id", p.id);
+      const got = new Set((have ?? []).map((a) => `${a.badge}|${a.level}`));
+      const quiet = !p.badges_started_at;
+      const fresh = badges.flatMap((b) => Array.from({ length: b.level }, (_, i) => i + 1)
+        .filter((l) => !got.has(`${b.id}|${l}`))
+        .map((l) => ({
+          user_id: p.id, badge: b.id, level: l, quiet,
+          title: `${b.emoji} ${b.name}${b.levels > 1 ? ` (level ${l})` : ""}`,
+          detail: b.descs[l - 1],
+          earned_on: l === b.level ? b.earnedOn : null,
+          emailed_at: quiet ? new Date().toISOString() : null,
+        })));
+      if (fresh.length) {
+        const { error: e2 } = await db.from("badge_awards").insert(fresh);
+        if (e2) throw e2;
+        recorded += fresh.length;
+      }
+      if (quiet) {
+        await db.from("profiles").update({ badges_started_at: new Date().toISOString() }).eq("id", p.id);
+        continue;
+      }
+      // Mention only the highest new level of each badge.
+      const top = fresh.filter((a) => !fresh.some((o) => o.badge === a.badge && o.level > a.level));
+      if (!top.length) continue;
+      const title = top.length === 1 ? `New badge: ${top[0].title}` : `${top.length} new badges!`;
+      const body = top.length === 1 ? `${top[0].detail}. Nice work! Tap to see your badges.`
+        : `${top.map((a) => a.title).join(", ")}. Tap to see them.`;
+      await pushTo(p.id, { title, body, url: `${APP_URL}#/badges`, tag: `badges-${Date.now()}` })
+        .catch((e) => console.error("badge push failed", e));
+      announced++;
+    } catch (e) {
+      console.error("badge check failed", p.id, e);
+    }
+  }
+  return { recorded, announced };
 }
 
 async function emailDigest() {

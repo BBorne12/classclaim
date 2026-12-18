@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js";
-import { computeBadges } from "./badges.js";
+import { createBackend } from "./backend.js?v=20261218b";
+import { computeBadges } from "./badges.js?v=20261218b";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -129,7 +129,7 @@ addEventListener("appinstalled", () => { installState.evt = null; installState.s
 const isInstalled = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const isAndroid = () => /android/i.test(navigator.userAgent);
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => {});
 
 function useInstall() {
   const [, bump] = useState(0);
@@ -678,11 +678,12 @@ function BadgesView({ data }) {
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
   const earned = b.badges.filter((x) => x.earned), rest = b.badges.filter((x) => !x.earned);
   const nice = (ymd) => ymd ? ymdLabel(ymd, { month: "short", day: "numeric", year: ymd.slice(0, 4) === String(new Date().getFullYear()) ? undefined : "numeric" }) : "";
+  const isNew = (x) => (data.newBadges ?? []).some((a) => a.badge === x.id);
   const card = (x) => html`
     <li class="badge-card ${x.earned ? "earned" : ""}" key=${x.id}>
       <div class="badge-emoji" aria-hidden="true">${x.emoji}</div>
       <div class="badge-body">
-        <div class="badge-name">${x.name}${x.levels > 1 && html`<span class="badge-level">${x.level > 0 ? `Level ${x.level} of ${x.levels}` : `${x.levels} levels`}</span>`}</div>
+        <div class="badge-name">${x.name}${isNew(x) && html`<span class="pill pill-good">New</span>`}${x.levels > 1 && html`<span class="badge-level">${x.level > 0 ? `Level ${x.level} of ${x.levels}` : `${x.levels} levels`}</span>`}</div>
         <div class="badge-desc">${x.level === x.levels ? "Done! " : x.level > 0 ? "Next: " : ""}${x.desc}</div>
         ${x.progress && html`<div class="badge-progress"><${FillBar} value=${Math.min(1, x.progress.have / x.progress.need)} title="" /><span>${x.progress.text}</span></div>`}
         ${x.earned && html`<div class="badge-when">Earned ${nice(x.earnedOn)}</div>`}

@@ -65,7 +65,7 @@ export async function createBackend(cfg) {
       const { data: { user } } = await sb.auth.getUser();
       const since = new Date(Date.now() - 8 * 86400e3).toISOString();
       const changesSince = new Date(Date.now() - 30 * 86400e3).toISOString();
-      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history] = await Promise.all([
+      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history, newBadges] = await Promise.all([
         q(sb.from("profiles").select("*").eq("id", user.id).single()),
         fetchAll(() => sb.from("classes").select("*").gte("starts_at", since).order("starts_at").order("slot_id")),
         fetchAll(() => sb.from("requests").select("*").eq("user_id", user.id).order("created_at")),
@@ -83,9 +83,11 @@ export async function createBackend(cfg) {
         q(sb.from("reminder_rules").select("*").eq("user_id", user.id).order("weekday").order("local_time")).catch(() => []),
         // Class history for badges and the streak (extra; never blocks loading).
         q(sb.rpc("my_class_history")).catch(() => []),
+        q(sb.from("badge_awards").select("badge,level,awarded_at").eq("user_id", user.id).eq("quiet", false)
+          .gte("awarded_at", new Date(Date.now() - 3 * 86400e3).toISOString())).catch(() => []),
       ]);
       return { profile, classes, requests, rules, changes, status, pending, settings: settings ?? {}, ahead: ahead ?? [],
-        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [] };
+        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [], newBadges: newBadges ?? [] };
     },
 
     link: () => call("link"),
