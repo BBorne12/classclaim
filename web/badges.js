@@ -166,6 +166,7 @@ export function computeBadges(history, { now = new Date(), formats = {} } = {}) 
     return {
       id: b.id, emoji: b.emoji, name: b.name,
       desc: b.desc(target),
+      descs: b.levels.map((n) => b.desc(n)), // what each level asks for (used in "new badge" notices)
       level, levels: b.levels.length,
       earned: level > 0,
       earnedOn: level > 0 ? earnedOn(items, b.fn, b.levels[level - 1]) : null,
