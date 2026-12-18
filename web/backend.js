@@ -65,7 +65,7 @@ export async function createBackend(cfg) {
       const { data: { user } } = await sb.auth.getUser();
       const since = new Date(Date.now() - 8 * 86400e3).toISOString();
       const changesSince = new Date(Date.now() - 30 * 86400e3).toISOString();
-      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules] = await Promise.all([
+      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history] = await Promise.all([
         q(sb.from("profiles").select("*").eq("id", user.id).single()),
         fetchAll(() => sb.from("classes").select("*").gte("starts_at", since).order("starts_at").order("slot_id")),
         fetchAll(() => sb.from("requests").select("*").eq("user_id", user.id).order("created_at")),
@@ -81,9 +81,11 @@ export async function createBackend(cfg) {
         // "Remind me when it opens" (one-time and weekly).
         q(sb.from("open_reminders").select("*").eq("user_id", user.id).neq("status", "sent")).catch(() => []),
         q(sb.from("reminder_rules").select("*").eq("user_id", user.id).order("weekday").order("local_time")).catch(() => []),
+        // Class history for badges and the streak (extra; never blocks loading).
+        q(sb.rpc("my_class_history")).catch(() => []),
       ]);
       return { profile, classes, requests, rules, changes, status, pending, settings: settings ?? {}, ahead: ahead ?? [],
-        reminders: reminders ?? [], reminderRules: reminderRules ?? [] };
+        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [] };
     },
 
     link: () => call("link"),
@@ -183,6 +185,34 @@ function createDemoBackend() {
     materialize();
   }
 
+  // Pretend class history for the Badges page: the coming week's real classes, moved back 1 to 8 weeks,
+  // three a week of mixed types (one week skipped, so the streak isn't endless), plus anything booked in the demo.
+  function demoHistory() {
+    const row = (c, back, extra = {}) => ({ s: shiftIso(c.starts_at, -back), d: shiftDate(c.local_date, -back), t: c.local_time, w: c.weekday,
+      n: c.name, i: c.instructor, f: c.format, st: "booked", cv: null, ca: null, r: false, ...extra });
+    const t0 = now().getTime();
+    const week = data.classes.filter((c) => !c.removed_at && new Date(c.starts_at).getTime() > t0 && new Date(c.starts_at).getTime() < t0 + 7 * 86400e3);
+    const byFormat = (f) => week.filter((c) => c.format === f);
+    const out = [];
+    for (let k = 1; k <= 8; k++) {
+      if (k === 6) continue;
+      for (const f of [1, 4, k % 2 ? 2 : k % 4 ? 10 : 14]) {
+        const list = byFormat(f);
+        if (list.length) out.push(row(list[(k * 3 + f) % list.length], k * 7));
+      }
+    }
+    const gave = byFormat(1).slice(0, 2);
+    for (const c of gave) {
+      const s = shiftIso(c.starts_at, -14);
+      out.push(row(c, 14, { st: "cancelled", cv: "app", ca: new Date(new Date(s).getTime() - 26 * 3600e3).toISOString() }));
+    }
+    for (const r of data.requests.filter((r) => ["booked", "cancelled"].includes(r.status))) {
+      const c = data.classes.find((c) => c.slot_id === r.slot_id);
+      if (c) out.push(row(c, 0, { st: r.status, cv: r.cancelled_via ?? (r.status === "cancelled" ? "app" : null), ca: r.completed_at ?? null }));
+    }
+    return out;
+  }
+
   function materialize() {
     for (const r of data.rules.filter((r) => r.active)) {
       for (const c of data.classes) {
@@ -242,7 +272,8 @@ function createDemoBackend() {
       return clone({ profile: data.profile, classes: data.classes, requests: data.requests, rules: data.rules, changes: data.changes, status: data.status,
         reminders: data.reminders.filter((x) => x.status !== "sent"), reminderRules: data.reminderRules,
         pending: data.access.filter((r) => r.status === "pending"), settings: data.settings ?? { show_support: false },
-        ahead: data.requests.filter((r) => r.status === "waitlisted").map((r) => ({ slot_id: r.slot_id, ahead: r.slot_id % 3 })) });
+        ahead: data.requests.filter((r) => r.status === "waitlisted").map((r) => ({ slot_id: r.slot_id, ahead: r.slot_id % 3 })),
+        history: demoHistory() });
     },
     async link() { return { full_name: data.profile.full_name, mine: [] }; },
     async setMononLogin(username) {

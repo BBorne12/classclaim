@@ -2,6 +2,7 @@ import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
 import { createBackend } from "./backend.js";
+import { computeBadges } from "./badges.js";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -657,6 +658,59 @@ const aheadText = (n) => n === 0 ? "You're the first ClassClaim member on this w
   : `${n} ClassClaim member${n === 1 ? " is" : "s are"} ahead of you on this waitlist.`;
 const aheadShort = (n) => n === 0 ? "First ClassClaim member" : `${n} ClassClaim member${n === 1 ? "" : "s"} ahead`;
 
+// The weekly streak, shown above My classes. Links to the Badges page.
+function StreakChip({ b }) {
+  if (!b || b.total === 0) return null;
+  const { current, goal, thisWeek, plannedThisWeek, safe } = b.streak;
+  const left = Math.max(0, goal - thisWeek);
+  const note = safe ? "this week counts"
+    : left <= plannedThisWeek ? `${left} more this week, and you're booked`
+    : `${left} more this week ${current > 0 ? "to keep it going" : "to start one"}`;
+  return html`<a class="streak-chip" href="#/badges">
+    <span class="streak-flame ${current > 0 ? "" : "cold"}">🔥</span>
+    <span><b>${current > 0 ? `${current}-week streak` : "No streak yet"}</b><span class="fine">${note}</span></span>
+    <span class="streak-badges">${b.earnedCount} badge${b.earnedCount === 1 ? "" : "s"}<${Icon} name="chevR" size=${14} /></span>
+  </a>`;
+}
+
+function BadgesView({ data }) {
+  const b = data.badges;
+  const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
+  const earned = b.badges.filter((x) => x.earned), rest = b.badges.filter((x) => !x.earned);
+  const nice = (ymd) => ymd ? ymdLabel(ymd, { month: "short", day: "numeric", year: ymd.slice(0, 4) === String(new Date().getFullYear()) ? undefined : "numeric" }) : "";
+  const card = (x) => html`
+    <li class="badge-card ${x.earned ? "earned" : ""}" key=${x.id}>
+      <div class="badge-emoji" aria-hidden="true">${x.emoji}</div>
+      <div class="badge-body">
+        <div class="badge-name">${x.name}${x.levels > 1 && html`<span class="badge-level">${x.level > 0 ? `Level ${x.level} of ${x.levels}` : `${x.levels} levels`}</span>`}</div>
+        <div class="badge-desc">${x.level === x.levels ? "Done! " : x.level > 0 ? "Next: " : ""}${x.desc}</div>
+        ${x.progress && html`<div class="badge-progress"><${FillBar} value=${Math.min(1, x.progress.have / x.progress.need)} title="" /><span>${x.progress.text}</span></div>`}
+        ${x.earned && html`<div class="badge-when">Earned ${nice(x.earnedOn)}</div>`}
+      </div>
+    </li>`;
+  return html`
+    <section class="badges-page">
+      <h2>Badges</h2>
+      <p class="lede">Just for fun, and just for you: nobody else sees these.</p>
+      <div class="streak-card">
+        <div class="streak-big"><span class="streak-flame ${current > 0 ? "" : "cold"}">🔥</span><b>${current}</b><span>week${current === 1 ? "" : "s"} in a row</span></div>
+        <div class="streak-week">
+          <div class="streak-dots">${Array.from({ length: goal }, (_, i) => html`<i class=${i < thisWeek ? "on" : i < thisWeek + plannedThisWeek ? "planned" : ""}></i>`)}</div>
+          <span>${safe ? "This week counts. Nice!" : `${thisWeek} of ${goal} classes this week${plannedThisWeek ? `, ${plannedThisWeek} more booked` : ""}`}</span>
+        </div>
+        <p class="fine">A streak is weeks in a row with at least ${goal} classes (Sunday to Saturday). Best so far: ${best} week${best === 1 ? "" : "s"}.</p>
+      </div>
+      <div class="stats badge-stats">
+        <div class="stat"><span class="stat-label">Classes taken</span><span class="stat-value">${b.total}</span></div>
+        <div class="stat"><span class="stat-label">Badges earned</span><span class="stat-value">${b.earnedCount} <small>of ${b.badges.length}</small></span></div>
+      </div>
+      ${earned.length > 0 && html`<h3 class="sub-head">Earned</h3><ul class="badge-grid">${earned.map(card)}</ul>`}
+      <h3 class="sub-head">${earned.length ? "Still to earn" : "Badges to earn"}</h3>
+      <ul class="badge-grid">${rest.map(card)}</ul>
+      <p class="fine">Counts classes you were booked into once they've started, whether you booked through ClassClaim or on the Monon schedule. Waitlists and cancelled classes don't count. ClassClaim can't tell whether you actually went, so it trusts you!</p>
+    </section>`;
+}
+
 function PlanView({ data, now, onOpen, actions, busy }) {
   // Phones show one side at a time (computers show both columns); always opens on Coming up.
   const [view, setView] = useState("coming");
@@ -702,6 +756,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
 
   return html`
     ${ck?.due && html`<${CheckinBanner} data=${data} now=${now} actions=${actions} busy=${busy} />`}
+    <${StreakChip} b=${data.badges} />
     <div class="plan-switch" role="tablist">
       ${seg("coming", "Coming up")}
       ${seg("weekly", "Every week", html`${weeklyTotal > 0 && html`<span class="seg-count">${weeklyTotal}</span>`}${ruleTrouble && html`<i class="seg-alert" title="Needs a look"></i>`}`)}
@@ -866,8 +921,8 @@ function summarize(list) {
   };
 }
 
-function FillBar({ value }) {
-  return html`<span class="fillbar" title=${pct(value) + " full"}><i style=${{ width: pct(value) }}></i></span>`;
+function FillBar({ value, title }) {
+  return html`<span class="fillbar" title=${title ?? pct(value) + " full"}><i style=${{ width: pct(value) }}></i></span>`;
 }
 
 function InsightsView({ backend, now }) {
@@ -1555,6 +1610,7 @@ function App({ backend }) {
       remBySlot: new Map((raw.reminders ?? []).filter((x) => x.status === "pending").map((x) => [x.slot_id, x])),
       remRuleByKey: new Map((raw.reminderRules ?? []).map((r) => [ruleKey(r.class_name, r.weekday, r.local_time), r])),
       reminderRules: raw.reminderRules ?? [],
+      badges: computeBadges(raw.history ?? [], { now: new Date(), formats: FORMATS }),
     };
   }, [raw]);
 
@@ -1626,7 +1682,7 @@ function App({ backend }) {
     <header class="top">
       <a class="brand" href="#/schedule"><span class="logo">${logo}</span><span>${CFG.appName || "ClassClaim"}</span></a>
       <nav class="tabs">
-        ${tabs.map(([k, label]) => html`<a href=${"#/" + k} class=${page === k || (k === "requests" && page === "insights") ? "on" : ""}>${label}${k === "plan" && myCount > 0 && html`<span class="count">${myCount}</span>`}${k === "requests" && pendingCount > 0 && html`<span class="count count-alert">${pendingCount}</span>`}</a>`)}
+        ${tabs.map(([k, label]) => html`<a href=${"#/" + k} class=${page === k || (k === "requests" && page === "insights") || (k === "plan" && page === "badges") ? "on" : ""}>${label}${k === "plan" && myCount > 0 && html`<span class="count">${myCount}</span>`}${k === "requests" && pendingCount > 0 && html`<span class="count count-alert">${pendingCount}</span>`}</a>`)}
       </nav>
       <div class="top-right">
         <button class="sync ${st?.last_sync_ok === false ? "bad" : ""} ${syncing ? "spinning" : ""}" onClick=${syncNow} disabled=${syncing}
@@ -1652,6 +1708,7 @@ function App({ backend }) {
               <span class="switch sm"><input type="checkbox" checked=${!!data.profile.morning_email}
                 onChange=${(e) => run(() => backend.setMorningEmail(data.profile.id, e.target.checked), e.target.checked ? "You'll get the day's classes each morning at 5 AM." : "Morning emails turned off.")} /><span></span></span></label>`}
             ${!installer.hidden && html`<button class="menu-item" onClick=${() => { setMenu(false); installer.install(() => setInstallHelp(true)); }}><${Icon} name="download" />Install as an app</button>`}
+            <a class="menu-item" href="#/badges" onClick=${() => setMenu(false)}><span class="menu-emoji">🏅</span>Badges<span class="menu-hint">${data.badges.earnedCount} earned</span></a>
             <button class="menu-item" onClick=${() => { setMenu(false); setLoginDlg(true); }}><${Icon} name="user" />Monon schedule login<span class="menu-hint">${data.profile.supersaas_login || "Email"}</span></button>
             <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
             <a class="menu-item" href="#/about" onClick=${() => setMenu(false)}><${Icon} name="info" />How it works & privacy</a>
@@ -1670,6 +1727,7 @@ function App({ backend }) {
       </div>`}
       ${page === "plan" ? html`<${PlanView} data=${data} now=${now} onOpen=${setOpenSlot} actions=${actions} busy=${busy} />`
         : page === "changes" ? html`<${ChangesView} data=${data} onOpen=${setOpenSlot} />`
+        : page === "badges" ? html`<${BadgesView} data=${data} />`
         : page === "insights" && data.profile.is_admin ? html`<${InsightsView} backend=${backend} now=${now} />`
         : page === "requests" && data.profile.is_admin ? html`<${RequestsView} backend=${backend} toast=${toast} onChange=${reload} settings=${data.settings} run=${run} busy=${busy} />`
         : page === "invite" ? html`<${InviteView} data=${data} toast=${toast} />`
