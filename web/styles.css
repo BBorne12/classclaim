@@ -102,7 +102,10 @@ h2 { font-size: 1.0625rem; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 750; font-size: 1.0625rem; color: var(--text); letter-spacing: -.02em; }
 .brand-lg { font-size: 1.25rem; margin-bottom: 26px; }
 .logo { display: inline-flex; }
-.tabs { display: flex; gap: 4px; }
+.tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+/* The brand and the right-hand buttons never shrink: if space runs out, the tab row scrolls rather than pushing the account circle off screen */
+.brand, .top-right { flex: none; }
 .tabs a {
   display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 8px;
   color: var(--text-2); font-weight: 600;
@@ -362,8 +365,17 @@ html.modal-open, html.modal-open body, html.menu-open, html.menu-open body { ove
 @keyframes sheet-in { from { transform: translateY(100%); } }
 @keyframes pop { from { transform: translateY(8px); opacity: 0; } }
 
+/* Mid widths with large text: a little tighter so the one-row header still fits */
+@media (min-width: 721px) and (max-width: 1100px) {
+  html.large-text .top { gap: 10px; }
+  html.large-text .tabs a { padding: 7px 7px; }
+}
 /* Narrower screens: one day at a time */
 @media (max-width: 1100px) {
+  /* Mid widths (tablets, unfolded foldables): keep the one-row header compact so it fits */
+  .top { gap: 16px; padding: 0 18px; }
+  .tabs a { padding: 7px 9px; }
+  .sync:not(.bad) span { display: none; }
   .week { grid-template-columns: 1fr; }
   .day { display: none; }
   .day.on { display: block; }
@@ -404,7 +416,7 @@ html.modal-open, html.modal-open body, html.menu-open, html.menu-open body { ove
   .daytab i { position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
   .daytab.on i { background: #fff; }
   .day-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(16.25rem, 1fr)); }
-  .plan, .admin { grid-template-columns: 1fr; }
+  .plan, .admin { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
   body { font-size: 0.9375rem; }
@@ -415,9 +427,9 @@ html.modal-open, html.modal-open body, html.menu-open, html.menu-open body { ove
   .tabs::-webkit-scrollbar { display: none; }
   .tabs { justify-content: space-between; }
   .tabs a { font-size: 0.875rem; white-space: nowrap; padding: 7px 6px; flex: none; gap: 4px; }
-  /* Large text with five tabs (admin): size the labels to the screen width so the row still fits */
-  html.large-text .tabs:has(> a:nth-child(5)) a { position: relative; font-size: min(0.875rem, 4.1vw); padding: 9px 4px 6px; }
-  html.large-text .tabs:has(> a:nth-child(5)) .count { position: absolute; top: 0; right: 0; font-size: 0.6rem; line-height: 0.9rem; padding: 0 4px; min-width: 0.9rem; text-align: center; }
+  /* Five tabs (admin): size the labels to the screen width and make counts corner badges so the row fits */
+  .tabs:has(> a:nth-child(5)) a { position: relative; font-size: min(0.875rem, 4.1vw); padding: 9px 4px 6px; }
+  .tabs:has(> a:nth-child(5)) .count { position: absolute; top: 0; right: 0; font-size: 0.6rem; line-height: 0.9rem; padding: 0 4px; min-width: 0.9rem; text-align: center; }
   .sync { display: none; }
   main { padding: 14px 14px 60px; }
   .toolbar { gap: 10px; margin-bottom: 10px; }
