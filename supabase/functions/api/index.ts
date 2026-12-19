@@ -496,7 +496,43 @@ const localDay = (offset = 0) => {
 async function digest() {
   const checkin = await checkins().catch((e) => { console.error("check-ins failed", e); return { error: String(e) }; });
   const badges = await badgeCheck().catch((e) => { console.error("badge check failed", e); return { error: String(e) }; });
-  return { checkin, badges, ...(await emailDigest()) };
+  const limits = await offerLimitSpots().catch((e) => { console.error("limit offers failed", e); return { error: String(e) }; });
+  return { checkin, badges, limits, ...(await emailDigest()) };
+}
+
+// ---------------------------------------------------------------------------
+// Popular class limits (0015_popular_class_limits.sql): each hour, offer every freed weekly spot
+// to the next person in line, held for them for 24 hours. A notification, or an email if no
+// device takes it.
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const hhmmText = (t: string) => { const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
+
+async function offerLimitSpots() {
+  const { data: offers, error } = await db.rpc("offer_limit_spots");
+  if (error) throw error;
+  let pushed = 0, emailed = 0;
+  for (const o of (offers ?? []) as { user_id: string; class_name: string; weekday: number; local_time: string; expires_at: string }[]) {
+    const when = `${WEEKDAYS[o.weekday]}s at ${hhmmText(o.local_time)}`;
+    const until = fmtWhen(o.expires_at);
+    const url = `${APP_URL}#/plan`;
+    const title = `A weekly spot opened: ${o.class_name}`;
+    const ok = await pushTo(o.user_id, {
+      title, body: `${when}. It's held for you until ${until}. Tap to set up weekly auto-book.`, url, tag: `limit-${o.class_name}-${o.weekday}-${o.local_time}`,
+    }).catch(() => 0);
+    if (ok) { pushed++; continue; }
+    const { data: p } = await db.from("profiles").select("*").eq("id", o.user_id).single();
+    if (!p || !RESEND_API_KEY || !EMAIL_FROM) continue;
+    const inner = `<p style="font-size:15px">A weekly auto-book spot opened up in a popular class you're waiting for:</p>
+      <p style="font-size:16px;margin:14px 0"><b>${esc(o.class_name)}</b><br><span style="color:#4a4f59;font-size:14px">${esc(when)}</span></p>
+      <p style="font-size:15px">It's held for you until <b>${esc(until)}</b>. After that it goes to the next person in line.</p>
+      <p style="margin:18px 0">${btn(url, "Set up weekly auto-book", true)}</p>`;
+    const footer = `You asked to be told when a weekly spot opens in this class. Popular classes keep some spots for people who book by hand.`;
+    await sendEmail(p.email, title, emailShell(p as Profile, inner, footer),
+      `A weekly auto-book spot opened in ${o.class_name} (${when}). It's held for you until ${until}.\n\nSet it up: ${url}`)
+      .then(() => emailed++).catch((e) => console.error("limit offer email failed", e));
+  }
+  return { offered: offers?.length ?? 0, pushed, emailed };
 }
 
 // ---------------------------------------------------------------------------
@@ -1151,12 +1187,23 @@ async function reconcile(userId: string, mine: number[]) {
 }
 
 async function requestClass(me: Profile, slotId: number, joinWaitlist: boolean) {
-  const { data: k } = await db.from("classes").select("slot_id,name,starts_at,opens_at,removed_at").eq("slot_id", slotId).single();
+  const { data: k } = await db.from("classes").select("slot_id,name,weekday,local_time,starts_at,opens_at,removed_at").eq("slot_id", slotId).single();
   if (!k || k.removed_at) throw new HttpError(404, "That class isn't on the schedule anymore.");
   if (new Date(k.starts_at) <= new Date()) throw new HttpError(400, "That class has already started.");
 
   const { data: existing } = await db.from("requests").select("*").eq("user_id", me.id).eq("slot_id", slotId).maybeSingle();
   if (existing && ["booked", "waitlisted", "in_progress"].includes(existing.status)) return { status: existing.status };
+
+  // Popular classes: auto-booking ahead of opening is limited to a share of the spots.
+  // (Weekly auto-books were checked when they were set up; booking once it's open isn't limited.)
+  if (new Date(k.opens_at) > new Date() && !existing?.rule_id && existing?.status !== "scheduled") {
+    const { data: room, error: re } = await db.rpc("limit_room",
+      { p_name: k.name, p_weekday: k.weekday, p_time: k.local_time, p_slot: slotId, p_uid: me.id });
+    if (re) throw re;
+    if (room && room.free <= 0) {
+      throw new HttpError(409, `This is a popular class, and its ClassClaim auto-book spots for this date are all taken (${room.cap} of ${room.cap}). You can still get a reminder when booking opens and book it yourself.`);
+    }
+  }
   const { data: r, error } = await db.from("requests").upsert({
     ...(existing ? { id: existing.id } : {}), user_id: me.id, slot_id: slotId, join_waitlist: joinWaitlist,
     status: "scheduled", message: null, completed_at: null, booking_id: null,

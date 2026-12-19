@@ -592,3 +592,7 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .badge-progress .fillbar { width: 100%; }
 .badge-when { font-size: 12px; color: var(--accent); font-weight: 600; }
 .menu-emoji { width: 18px; text-align: center; font-size: 15px; }
+
+/* Popular class limits */
+.admin-limit { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
+.select-sm { height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13.5px; flex: none; }

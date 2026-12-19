@@ -65,7 +65,7 @@ export async function createBackend(cfg) {
       const { data: { user } } = await sb.auth.getUser();
       const since = new Date(Date.now() - 8 * 86400e3).toISOString();
       const changesSince = new Date(Date.now() - 30 * 86400e3).toISOString();
-      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history, newBadges] = await Promise.all([
+      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history, newBadges, limits] = await Promise.all([
         q(sb.from("profiles").select("*").eq("id", user.id).single()),
         fetchAll(() => sb.from("classes").select("*").gte("starts_at", since).order("starts_at").order("slot_id")),
         fetchAll(() => sb.from("requests").select("*").eq("user_id", user.id).order("created_at")),
@@ -85,9 +85,11 @@ export async function createBackend(cfg) {
         q(sb.rpc("my_class_history")).catch(() => []),
         q(sb.from("badge_awards").select("badge,level,awarded_at").eq("user_id", user.id).eq("quiet", false)
           .gte("awarded_at", new Date(Date.now() - 3 * 86400e3).toISOString())).catch(() => []),
+        // Popular class limits: counts and your place in line (extra; never blocks loading).
+        q(sb.rpc("limits_status")).catch(() => []),
       ]);
       return { profile, classes, requests, rules, changes, status, pending, settings: settings ?? {}, ahead: ahead ?? [],
-        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [], newBadges: newBadges ?? [] };
+        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [], newBadges: newBadges ?? [], limits: limits ?? [] };
     },
 
     link: () => call("link"),
@@ -102,6 +104,12 @@ export async function createBackend(cfg) {
     setBookingPaused: (value) => q(sb.from("app_settings").update({ booking_paused: value, updated_at: new Date().toISOString() }).eq("id", 1)),
     adminStats: () => q(sb.rpc("admin_stats")),
     adminInsights: () => q(sb.rpc("admin_insights")),
+    adminLimits: () => q(sb.rpc("admin_limits")),
+    setClassLimit: (name, weekday, time, on) => q(sb.rpc("set_class_limit", { p_name: name, p_weekday: weekday, p_time: time, p_on: on })),
+    setPopularShare: (value) => q(sb.from("app_settings").update({ popular_share: value, updated_at: new Date().toISOString() }).eq("id", 1)),
+    setWeeklyLimit: (value) => q(sb.from("app_settings").update({ weekly_limit: value, updated_at: new Date().toISOString() }).eq("id", 1)),
+    joinLimitLine: (x) => q(sb.from("limit_waits").insert(x)),
+    leaveLimitLine: (x) => q(sb.from("limit_waits").delete().eq("class_name", x.class_name).eq("weekday", x.weekday).eq("local_time", x.local_time)),
     confirmRules: (ids = null) => q(sb.rpc("confirm_rules", { rule_ids: ids })),
     setTrusted: (uid, value) => q(sb.rpc("set_trusted", { uid, value })),
     setConfirmEmail: (id, value) => q(sb.from("profiles").update({ confirm_email: value }).eq("id", id)),
@@ -141,7 +149,7 @@ function createDemoBackend() {
   let data = null;
   let authCb = () => {};
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
-  const save = () => localStorage.setItem(KEY, JSON.stringify({ requests: data.requests, rules: data.rules, reminders: data.reminders, reminderRules: data.reminderRules }));
+  const save = () => localStorage.setItem(KEY, JSON.stringify({ requests: data.requests, rules: data.rules, reminders: data.reminders, reminderRules: data.reminderRules, limitWaits: data.limitWaits }));
   const fakeNow = new URLSearchParams(location.search).get("now"); // ?demo&now=… pretends it's that moment
   const now = () => (fakeNow ? new Date(fakeNow) : new Date());
 
@@ -174,6 +182,8 @@ function createDemoBackend() {
       rules: saved?.rules ?? [],
       reminders: saved?.reminders ?? [],
       reminderRules: saved?.reminderRules ?? [],
+      limitWaits: saved?.limitWaits ?? [],
+      limited: pickLimited(classes),
       access: [
         { id: "a1", email: "sam@example.com", full_name: "Sam Rivera", status: "pending", created_at: new Date(Date.now() - 2 * 3600e3).toISOString() },
         { id: "a2", email: "jo@example.com", full_name: "Jo Kim", supersaas_login: "jokim22", status: "pending", created_at: new Date(Date.now() - 27 * 3600e3).toISOString() },
@@ -186,6 +196,32 @@ function createDemoBackend() {
     };
     materialize();
   }
+
+  // Popular class limits in the demo: the real ones if this week's schedule has them, otherwise
+  // two busy classes. Pretend other members hold weekly spots: the first class is full, the rest have room.
+  const keyOf = (n, w, t) => `${n.trim().toLowerCase()}|${w}|${t}`;
+  function pickLimited(classes) {
+    const want = [["cycle", 6, "08:30"], ["strictly strength", 6, "09:30"], ["aqua tabata", 5, "09:30"], ["strictly strength", 6, "10:30"]];
+    const seen = new Map();
+    for (const c of classes) if (!c.removed_at) seen.set(keyOf(c.name, c.weekday, c.local_time), c);
+    let hits = want.map(([n, w, t]) => seen.get(`${n}|${w}|${t}`)).filter(Boolean);
+    if (hits.length < 2) hits = [...seen.values()].filter((c) => c.capacity >= 20).sort((a, b) => b.booked / b.capacity - a.booked / a.capacity).slice(0, 2);
+    return hits.map((c, i) => ({ n: c.name, w: c.weekday, t: c.local_time, othersFull: i === 0 }));
+  }
+  const settingsNow = () => data.settings ?? {};
+  function limitStatus(l) {
+    const k = keyOf(l.n, l.w, l.t);
+    const sessions = data.classes.filter((c) => !c.removed_at && keyOf(c.name, c.weekday, c.local_time) === k);
+    const capacity = Math.max(0, ...sessions.filter((c) => new Date(c.starts_at) > now()).map((c) => c.capacity || 0)) || sessions.at(-1)?.capacity || 20;
+    const cap = Math.max(1, Math.floor(capacity * (settingsNow().popular_share ?? 50) / 100));
+    const weekly = l.othersFull ? cap : Math.max(0, cap - 3);
+    const w = data.limitWaits.find((x) => keyOf(x.class_name, x.weekday, x.local_time) === k);
+    const slots = {};
+    for (const c of sessions) if (new Date(c.opens_at) > now()) slots[String(c.slot_id)] = cap - weekly - (l.othersFull ? 0 : 1);
+    return { n: l.n, w: l.w, t: l.t, room: { cap, weekly, held: 0, ahead: 0, oneoff: 0, free: cap - weekly }, line: l.othersFull ? 2 + (w ? 1 : 0) : 0,
+      mine: w ? { since: w.created_at, offered_at: null, expires_at: null, pos: 3 } : null, slots };
+  }
+  const limitFor = (n, w, t) => data.limited.find((l) => keyOf(l.n, l.w, l.t) === keyOf(n, w, t));
 
   // Pretend class history for the Badges page: the coming week's real classes, moved back 1 to 8 weeks,
   // three a week of mixed types (one week skipped, so the streak isn't endless), plus anything booked in the demo.
@@ -275,7 +311,7 @@ function createDemoBackend() {
         reminders: data.reminders.filter((x) => x.status !== "sent"), reminderRules: data.reminderRules,
         pending: data.access.filter((r) => r.status === "pending"), settings: data.settings ?? { show_support: false },
         ahead: data.requests.filter((r) => r.status === "waitlisted").map((r) => ({ slot_id: r.slot_id, ahead: r.slot_id % 3 })),
-        history: demoHistory() });
+        history: demoHistory(), limits: data.limited.map(limitStatus) });
     },
     async link() { return { full_name: data.profile.full_name, mine: [] }; },
     async setMononLogin(username) {
@@ -287,6 +323,11 @@ function createDemoBackend() {
     async requestClass(slot_id, join_waitlist) {
       const c = data.classes.find((c) => c.slot_id === slot_id);
       let r = data.requests.find((r) => r.slot_id === slot_id);
+      const lim = limitFor(c.name, c.weekday, c.local_time);
+      if (lim && new Date(c.opens_at) > now() && !r?.rule_id && r?.status !== "scheduled" && (limitStatus(lim).slots[String(slot_id)] ?? 1) <= 0) {
+        const { cap } = limitStatus(lim).room;
+        throw new Error(`This is a popular class, and its ClassClaim auto-book spots for this date are all taken (${cap} of ${cap}). You can still get a reminder when booking opens and book it yourself.`);
+      }
       if (!r) data.requests.push((r = { id: uid(), user_id: "demo", slot_id, created_at: now().toISOString() }));
       Object.assign(r, { join_waitlist, status: "scheduled", message: null });
       if (new Date(c.opens_at) <= now()) bookNow(r, c);
@@ -312,8 +353,13 @@ function createDemoBackend() {
       save();
     },
     async addRule(rule) {
-      if (!data.profile.is_admin && data.rules.filter((r) => r.active).length >= (window.CLASSCLAIM_CONFIG?.weeklyLimit ?? 6)) {
-        throw new Error(`You can auto-book up to ${window.CLASSCLAIM_CONFIG?.weeklyLimit ?? 6} weekly classes. Turn one off or remove it first.`);
+      if (!data.profile.is_admin && data.rules.filter((r) => r.active).length >= (settingsNow().weekly_limit ?? 6)) {
+        throw new Error(`You can auto-book up to ${settingsNow().weekly_limit ?? 6} weekly classes. Turn one off or remove it first.`);
+      }
+      const lim = limitFor(rule.class_name, rule.weekday, rule.local_time);
+      if (lim && limitStatus(lim).room.free <= 0) {
+        const { cap } = limitStatus(lim).room;
+        throw new Error(`This popular class's weekly auto-book spots are all taken (${cap} of ${cap}). Tap "Notify me" to get the next one that opens.`);
       }
       if (data.rules.some((r) => r.class_name === rule.class_name && r.weekday === rule.weekday && r.local_time === rule.local_time)) {
         throw new Error("You already auto-book that class every week.");
@@ -390,6 +436,30 @@ function createDemoBackend() {
       }
       out.sort((a, b) => a.d.localeCompare(b.d));
       return { tracking_since: new Date(t - 21 * 86400e3).toISOString(), classes: out };
+    },
+    async adminLimits() {
+      await ensure();
+      const sug = data.classes.find((c) => !c.removed_at && c.capacity >= 20 && !limitFor(c.name, c.weekday, c.local_time) && c.booked >= c.capacity);
+      return { share: settingsNow().popular_share ?? 50, weekly_limit: settingsNow().weekly_limit ?? 6,
+        limited: data.limited.map((l) => { const x = limitStatus(l); return { n: l.n, w: l.w, t: l.t, room: x.room, line: x.line }; }),
+        suggested: sug ? [{ n: sug.name, w: sug.weekday, t: sug.local_time, cap: sug.capacity, measured: 2, fast: 1, med: 50 }] : [] };
+    },
+    async setClassLimit(n, w, t, on) {
+      data.limited = data.limited.filter((l) => keyOf(l.n, l.w, l.t) !== keyOf(n, w, t));
+      if (on) data.limited.push({ n, w, t, othersFull: false });
+      else data.limitWaits = data.limitWaits.filter((x) => keyOf(x.class_name, x.weekday, x.local_time) !== keyOf(n, w, t));
+      save();
+    },
+    async setPopularShare(value) { data.settings = { ...settingsNow(), popular_share: value }; },
+    async setWeeklyLimit(value) { data.settings = { ...settingsNow(), weekly_limit: value }; },
+    async joinLimitLine(x) {
+      if (data.limitWaits.some((w) => keyOf(w.class_name, w.weekday, w.local_time) === keyOf(x.class_name, x.weekday, x.local_time))) return;
+      data.limitWaits.push({ ...x, created_at: now().toISOString() });
+      save();
+    },
+    async leaveLimitLine(x) {
+      data.limitWaits = data.limitWaits.filter((w) => keyOf(w.class_name, w.weekday, w.local_time) !== keyOf(x.class_name, x.weekday, x.local_time));
+      save();
     },
     async adminStats() {
       return { members: 14, members_30: 5, weekly: 31, weekly_people: 11, booked_30: 112, booked_all: 260,
