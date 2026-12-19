@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261218d";
-import { computeBadges } from "./badges.js?v=20261218d";
+import { createBackend } from "./backend.js?v=20261219a";
+import { computeBadges } from "./badges.js?v=20261219a";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -107,6 +107,7 @@ const ICONS = {
   mail: "M3.5 6h17v12h-17zM4 6.5l8 6 8-6",
   alert: "M12 9v4M12 17h.01M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z",
   close: "M6 6l12 12M18 6L6 18",
+  type: "M4 7V4h16v3M9 20h6M12 4v16",
   sun: "M12 17a5 5 0 100-10 5 5 0 000 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4",
   moon: "M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z",
   download: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14",
@@ -343,6 +344,19 @@ function ThemeToggle() {
   };
   return html`<button class="icon-btn theme-btn" onClick=${flip} aria-label=${theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
     title=${theme === "dark" ? "Light mode" : "Dark mode"}><${Icon} name=${theme === "dark" ? "sun" : "moon"} size=${18} /></button>`;
+}
+// Large text: a per-device choice, set on <html> before the app loads (index.html) so pages never jump.
+const TEXT_KEY = "classclaim-text";
+function LargeTextItem() {
+  const [on, setOn] = useState(document.documentElement.classList.contains("large-text"));
+  const flip = (e) => {
+    const next = e.target.checked;
+    document.documentElement.classList.toggle("large-text", next);
+    try { next ? localStorage.setItem(TEXT_KEY, "large") : localStorage.removeItem(TEXT_KEY); } catch {}
+    setOn(next);
+  };
+  return html`<label class="menu-item"><${Icon} name="type" />Large text
+    <span class="switch sm"><input type="checkbox" checked=${on} onChange=${flip} /><span></span></span></label>`;
 }
 const Icon = ({ name, size = 16 }) => html`
   <svg class="icon" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -1883,6 +1897,7 @@ function App({ backend }) {
             ${CFG.emailNotices && html`<label class="menu-item"><${Icon} name="sun" />Morning email summary
               <span class="switch sm"><input type="checkbox" checked=${!!data.profile.morning_email}
                 onChange=${(e) => run(() => backend.setMorningEmail(data.profile.id, e.target.checked), e.target.checked ? "You'll get the day's classes each morning at 5 AM." : "Morning emails turned off.")} /><span></span></span></label>`}
+            <${LargeTextItem} />
             ${!installer.hidden && html`<button class="menu-item" onClick=${() => { setMenu(false); installer.install(() => setInstallHelp(true)); }}><${Icon} name="download" />Install as an app</button>`}
             <a class="menu-item" href="#/badges" onClick=${() => setMenu(false)}><span class="menu-emoji">🏅</span>Badges<span class="menu-hint">${data.badges.earnedCount} earned</span></a>
             <button class="menu-item" onClick=${() => { setMenu(false); setLoginDlg(true); }}><${Icon} name="user" />Monon schedule login<span class="menu-hint">${data.profile.supersaas_login || "Email"}</span></button>
