@@ -120,7 +120,8 @@ h2 { font-size: 1.0625rem; }
   background: linear-gradient(135deg, var(--accent), #9b5de5); color: #fff; font-weight: 700; font-size: 0.8125rem;
 }
 .menu {
-  position: absolute; right: 0; top: 46px; z-index: 31; width: min(16.875rem, calc(100vw - 24px)); padding: 6px;
+  position: fixed; z-index: 41; width: min(16.875rem, calc(100vw - 24px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain;
+  animation: menu-in .16s ease-out; transform-origin: top right;
   background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg);
 }
 .menu-head { display: flex; flex-direction: column; padding: 10px 10px 12px; border-bottom: 1px solid var(--border); margin-bottom: 6px; }
@@ -218,7 +219,8 @@ main { max-width: 1480px; margin: 0 auto; padding: 22px 24px 60px; }
   -webkit-backdrop-filter: blur(6px) saturate(.9); backdrop-filter: blur(6px) saturate(.9); cursor: pointer;
 }
 .scrim.clear { background: transparent; z-index: 30; animation: none; -webkit-backdrop-filter: none; backdrop-filter: none; cursor: default; }
-html.modal-open, html.modal-open body { overflow: hidden; }
+html.modal-open, html.modal-open body, html.menu-open, html.menu-open body { overflow: hidden; }
+@keyframes menu-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
 .panel {
   position: fixed; z-index: 41; left: 50%; top: 50%; transform: translate(-50%, -50%);
   width: min(480px, calc(100vw - 48px)); max-height: min(780px, calc(100dvh - 48px)); overflow-y: auto; overscroll-behavior: contain;

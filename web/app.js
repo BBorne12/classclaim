@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261219a";
-import { computeBadges } from "./badges.js?v=20261219a";
+import { createBackend } from "./backend.js?v=20261219b";
+import { computeBadges } from "./badges.js?v=20261219b";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -1711,6 +1711,28 @@ function App({ backend }) {
   const [openSlot, setOpenSlot] = useState(null);
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState(false);
+  // Account menu: a pop-up over a blurred page. It lives outside the header (whose own blur would trap it),
+  // is placed under the avatar once the page is locked, and closes on an outside tap, Escape, resize or page change.
+  const meRef = useRef(null);
+  const [menuPos, setMenuPos] = useState(null);
+  useEffect(() => {
+    if (!menu) return setMenuPos(null);
+    const root = document.documentElement;
+    root.classList.add("menu-open");
+    const r = meRef.current.getBoundingClientRect();
+    setMenuPos({ top: r.bottom + 8, right: Math.max(12, root.clientWidth - r.right) });
+    const close = () => setMenu(false);
+    const key = (e) => e.key === "Escape" && close();
+    document.addEventListener("keydown", key);
+    addEventListener("resize", close);
+    addEventListener("hashchange", close);
+    return () => {
+      root.classList.remove("menu-open");
+      document.removeEventListener("keydown", key);
+      removeEventListener("resize", close);
+      removeEventListener("hashchange", close);
+    };
+  }, [menu]);
   const [support, setSupport] = useState(false);
   const [loginDlg, setLoginDlg] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
@@ -1880,35 +1902,35 @@ function App({ backend }) {
           <i></i><span>${syncing ? "Syncing…" : st?.last_sync_ok === false ? "Sync problem" : `Synced ${ago(st?.last_sync_at)}`}</span>
           <${Icon} name="refresh" size=${15} /></button>
         <${ThemeToggle} />
-        <button class="me" onClick=${() => setMenu(!menu)} aria-label="Account">
+        <button class="me" ref=${meRef} onClick=${() => setMenu(!menu)} aria-label="Account" aria-expanded=${menu}>
           <span class="avatar">${(data.profile.full_name || data.profile.email)[0].toUpperCase()}</span>
         </button>
-        ${menu && html`
-          <div class="scrim clear" onClick=${() => setMenu(false)}></div>
-          <div class="menu">
-            <div class="menu-head"><b>${data.profile.full_name || "Not linked yet"}</b><span>${data.profile.email}</span></div>
-            ${push.state === "needs-install" ? html`<button class="menu-item" onClick=${() => { setMenu(false); setInstallHelp(true); toast("On iPhone, add ClassClaim to your Home Screen first, then turn on notifications from the app.", "info"); }}><${Icon} name="bell" />Notifications<span class="menu-hint">Install first</span></button>`
-              : ["on", "off", "denied"].includes(push.state) && html`<label class="menu-item"><${Icon} name="bell" />Notifications
-              <span class="switch sm"><input type="checkbox" checked=${push.state === "on"} disabled=${busy}
-                onChange=${(e) => run(() => (e.target.checked ? push.enable() : push.disable()), e.target.checked ? "Notifications are on for this device." : "Notifications turned off for this device.")} /><span></span></span></label>`}
-            ${CFG.emailNotices && html`<label class="menu-item"><${Icon} name="mail" />Evening email summary
-              <span class="switch sm"><input type="checkbox" checked=${data.profile.daily_email}
-                onChange=${(e) => run(() => backend.setDailyEmail(data.profile.id, e.target.checked), e.target.checked ? "You'll get tomorrow's classes each evening." : "Evening emails turned off.")} /><span></span></span></label>`}
-            ${CFG.emailNotices && html`<label class="menu-item"><${Icon} name="sun" />Morning email summary
-              <span class="switch sm"><input type="checkbox" checked=${!!data.profile.morning_email}
-                onChange=${(e) => run(() => backend.setMorningEmail(data.profile.id, e.target.checked), e.target.checked ? "You'll get the day's classes each morning at 5 AM." : "Morning emails turned off.")} /><span></span></span></label>`}
-            <${LargeTextItem} />
-            ${!installer.hidden && html`<button class="menu-item" onClick=${() => { setMenu(false); installer.install(() => setInstallHelp(true)); }}><${Icon} name="download" />Install as an app</button>`}
-            <a class="menu-item" href="#/badges" onClick=${() => setMenu(false)}><span class="menu-emoji">🏅</span>Badges<span class="menu-hint">${data.badges.earnedCount} earned</span></a>
-            <button class="menu-item" onClick=${() => { setMenu(false); setLoginDlg(true); }}><${Icon} name="user" />Monon schedule login<span class="menu-hint">${data.profile.supersaas_login || "Email"}</span></button>
-            <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
-            <a class="menu-item" href="#/about" onClick=${() => setMenu(false)}><${Icon} name="info" />How it works & privacy</a>
-            ${CFG.venmoUser && data.settings?.show_support && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
-            <button class="menu-item" onClick=${() => backend.signOut()}><${Icon} name="close" />${backend.mode === "demo" ? "Reset demo" : "Sign out"}</button>
-            <p class="menu-note">${DISCLAIMER}</p>
-          </div>`}
       </div>
     </header>
+      ${menu && menuPos && html`
+        <div class="scrim" onClick=${() => setMenu(false)}></div>
+        <div class="menu" style=${{ top: menuPos.top + "px", right: menuPos.right + "px", maxHeight: `calc(100dvh - ${menuPos.top + 12}px)` }}>
+          <div class="menu-head"><b>${data.profile.full_name || "Not linked yet"}</b><span>${data.profile.email}</span></div>
+          ${push.state === "needs-install" ? html`<button class="menu-item" onClick=${() => { setMenu(false); setInstallHelp(true); toast("On iPhone, add ClassClaim to your Home Screen first, then turn on notifications from the app.", "info"); }}><${Icon} name="bell" />Notifications<span class="menu-hint">Install first</span></button>`
+            : ["on", "off", "denied"].includes(push.state) && html`<label class="menu-item"><${Icon} name="bell" />Notifications
+            <span class="switch sm"><input type="checkbox" checked=${push.state === "on"} disabled=${busy}
+              onChange=${(e) => run(() => (e.target.checked ? push.enable() : push.disable()), e.target.checked ? "Notifications are on for this device." : "Notifications turned off for this device.")} /><span></span></span></label>`}
+          ${CFG.emailNotices && html`<label class="menu-item"><${Icon} name="mail" />Evening email summary
+            <span class="switch sm"><input type="checkbox" checked=${data.profile.daily_email}
+              onChange=${(e) => run(() => backend.setDailyEmail(data.profile.id, e.target.checked), e.target.checked ? "You'll get tomorrow's classes each evening." : "Evening emails turned off.")} /><span></span></span></label>`}
+          ${CFG.emailNotices && html`<label class="menu-item"><${Icon} name="sun" />Morning email summary
+            <span class="switch sm"><input type="checkbox" checked=${!!data.profile.morning_email}
+              onChange=${(e) => run(() => backend.setMorningEmail(data.profile.id, e.target.checked), e.target.checked ? "You'll get the day's classes each morning at 5 AM." : "Morning emails turned off.")} /><span></span></span></label>`}
+          <${LargeTextItem} />
+          ${!installer.hidden && html`<button class="menu-item" onClick=${() => { setMenu(false); installer.install(() => setInstallHelp(true)); }}><${Icon} name="download" />Install as an app</button>`}
+          <a class="menu-item" href="#/badges" onClick=${() => setMenu(false)}><span class="menu-emoji">🏅</span>Badges<span class="menu-hint">${data.badges.earnedCount} earned</span></a>
+          <button class="menu-item" onClick=${() => { setMenu(false); setLoginDlg(true); }}><${Icon} name="user" />Monon schedule login<span class="menu-hint">${data.profile.supersaas_login || "Email"}</span></button>
+          <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
+          <a class="menu-item" href="#/about" onClick=${() => setMenu(false)}><${Icon} name="info" />How it works & privacy</a>
+          ${CFG.venmoUser && data.settings?.show_support && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
+          <button class="menu-item" onClick=${() => backend.signOut()}><${Icon} name="close" />${backend.mode === "demo" ? "Reset demo" : "Sign out"}</button>
+          <p class="menu-note">${DISCLAIMER}</p>
+        </div>`}
 
     <main>
       ${data.settings?.booking_paused && html`<div class="notice bad"><${Icon} name="pause" /><span>ClassClaim is paused right now, so it isn't booking anything. Please use the <a href=${CFG.scheduleUrl} target="_blank" rel="noopener">official schedule</a> for now.</span></div>`}
