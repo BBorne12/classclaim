@@ -415,6 +415,9 @@ html.modal-open, html.modal-open body, html.menu-open, html.menu-open body { ove
   .tabs::-webkit-scrollbar { display: none; }
   .tabs { justify-content: space-between; }
   .tabs a { font-size: 0.875rem; white-space: nowrap; padding: 7px 6px; flex: none; gap: 4px; }
+  /* Large text with five tabs (admin): size the labels to the screen width so the row still fits */
+  html.large-text .tabs:has(> a:nth-child(5)) a { position: relative; font-size: min(0.875rem, 4.1vw); padding: 9px 4px 6px; }
+  html.large-text .tabs:has(> a:nth-child(5)) .count { position: absolute; top: 0; right: 0; font-size: 0.6rem; line-height: 0.9rem; padding: 0 4px; min-width: 0.9rem; text-align: center; }
   .sync { display: none; }
   main { padding: 14px 14px 60px; }
   .toolbar { gap: 10px; margin-bottom: 10px; }
