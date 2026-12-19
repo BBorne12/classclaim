@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261218c";
-import { computeBadges } from "./badges.js?v=20261218c";
+import { createBackend } from "./backend.js?v=20261218d";
+import { computeBadges } from "./badges.js?v=20261218d";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
