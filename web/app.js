@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220h";
-import { computeBadges } from "./badges.js?v=20261220h";
+import { createBackend } from "./backend.js?v=20261220i";
+import { computeBadges } from "./badges.js?v=20261220i";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -117,6 +117,7 @@ const ICONS = {
   info: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v5M12 7.5h.01",
   pause: "M9 5v14M15 5v14",
   chart: "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  sparkle: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z",
   heart: "M12 20.5s-7.5-4.6-9.3-9.4C1.4 7.6 3.6 4 7.2 4c2 0 3.6 1.1 4.8 2.8C13.2 5.1 14.8 4 16.8 4c3.6 0 5.8 3.6 4.5 7.1-1.8 4.8-9.3 9.4-9.3 9.4z",
 };
 
@@ -777,50 +778,94 @@ const aheadShort = (n) => n === 0 ? "First ClassClaim member" : `${n} ClassClaim
 const COACH_GOALS = ["Strength", "Cardio", "Yoga and stretch", "Water", "Low impact", "Mornings", "Evenings", "Weekends"];
 function CoachLine({ data, onOpen, actions, busy }) {
   const n = data.coach?.notes?.[0];
+  const [open, setOpen] = useState(false);
+  if (data.settings?.coach_enabled === false || !n?.line) return null;
+  const hasPick = n.suggestion && n.suggestion_slot != null && data.classes.some((c) => c.slot_id === n.suggestion_slot);
+  const extra = [n.heads_up && "heads-up", hasPick && "idea"].filter(Boolean);
+  return html`
+    <button class="coach-tile" onClick=${() => setOpen(true)} aria-haspopup="dialog" aria-label=${"Your coach: " + n.line.replace(/[.!?]?$/, ".") + " Open for more."}>
+      <span class="coach-badge" aria-hidden="true"><${Icon} name="sparkle" size=${18} /></span>
+      <span class="coach-tile-body">
+        <span class="coach-title">Your coach</span>
+        <span class="coach-hello">${n.line}</span>
+        ${n.more && html`<span class="coach-peek">${n.more}</span>`}
+        <span class="coach-tile-foot">
+          ${extra.includes("heads-up") && html`<span class="coach-tag warn"><${Icon} name="alert" size=${12} />Heads-up</span>`}
+          ${extra.includes("idea") && html`<span class="coach-tag">A class idea</span>`}
+          <span class="coach-open">Read more<${Icon} name="chevR" size=${15} /></span>
+        </span>
+      </span>
+    </button>
+    ${open && html`<${CoachDialog} data=${data} n=${n} onOpen=${onOpen} actions=${actions} busy=${busy} onClose=${() => setOpen(false)} />`}`;
+}
+
+// The coach, opened: today's note in full, a heads-up, the class idea, and the member's goals.
+function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
+  useModal(onClose);
   const goals = data.profile.coach_goals;
   const [settings, setSettings] = useState(false);
   const [picked, setPicked] = useState(goals ?? []);
   const [asking, setAsking] = useState(false);
   const [waved, setWaved] = useState(null); // the generated_at whose suggestion was waved off
-  if (data.settings?.coach_enabled === false || !n?.line) return null;
   const skips = data.coachSkips ?? [];
   const skipLabel = (k) => k.kind === "class" ? k.class_name : `${DAYS[k.weekday]}s at ${hhmmLabel(k.local_time)}`;
   const byId = new Map(data.classes.map((c) => [c.slot_id, c]));
   const warn = n.heads_up_slot != null ? byId.get(n.heads_up_slot) : null;
   const pick = n.suggestion && waved !== data.coach.generated_at ? byId.get(n.suggestion_slot) : null;
+  // Close first (that steps back past the pop-up's history entry), then open the class.
+  const see = (slot) => {
+    if (history.state?.ccModal) addEventListener("popstate", () => setTimeout(() => onOpen(slot)), { once: true });
+    else setTimeout(() => onOpen(slot));
+    onClose();
+  };
   const notFor = (c, kind) => {
     setAsking(false); setWaved(data.coach.generated_at);
     actions.addCoachSkip(kind === "class" ? { kind, class_name: c.name } : { kind, weekday: c.weekday, local_time: c.local_time },
       kind === "class" ? `Got it. No more ${c.name} suggestions.` : `Got it. No more suggestions for ${DAYS[c.weekday]}s at ${hhmmLabel(c.local_time)}.`);
   };
   const toggle = (g) => setPicked(picked.includes(g) ? picked.filter((x) => x !== g) : [...picked, g]);
+  const today = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
 
-  return html`<section class="coach-line" aria-label="Your coach">
-    <div class="coach-top"><span class="coach-title">Your coach</span>
-      <button class="coach-link coach-quiet" aria-expanded=${settings}
-        onClick=${() => { setPicked(goals ?? []); setSettings(!settings); }}>${settings ? "Close" : "Settings"}</button></div>
-    <p class="coach-hello">${n.line}</p>
-    ${n.more && html`<p class="coach-more">${n.more}</p>`}
-    ${n.heads_up && html`<p class="coach-more coach-warn">${n.heads_up}${warn && html` <button class="coach-link" onClick=${() => onOpen(warn.slot_id)}>See class</button>`}</p>`}
-    ${pick && html`<p class="coach-more">${n.suggestion} <button class="coach-link" onClick=${() => onOpen(pick.slot_id)}>See class</button>
-      ${!asking && html`<button class="coach-link coach-quiet" disabled=${busy} onClick=${() => setAsking(true)}>Not for me</button>`}</p>
-      ${asking && html`<div class="coach-ask">
-        <button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => notFor(pick, "time")}>Wrong time</button>
-        <button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => notFor(pick, "class")}>Not my kind of class</button>
-        <button class="coach-link coach-quiet" onClick=${() => setAsking(false)}>Cancel</button></div>`}`}
-    <p class="coach-foot">Written by AI from your classes.</p>
-    ${settings && html`<div class="coach-settings">
-      <p class="coach-sub">What are you after? It helps the coach pick classes now and then.</p>
-      <div class="coach-chips">${COACH_GOALS.map((g) => html`<button class="chip ${picked.includes(g) ? "on" : ""}" aria-pressed=${picked.includes(g)} onClick=${() => toggle(g)}>${g}</button>`)}</div>
-      ${skips.length > 0 && html`
-        <p class="coach-sub">Not suggested to you</p>
-        <ul class="coach-skips">${skips.map((k) => html`<li key=${k.id}><span>${skipLabel(k)}</span>
-          <button class="coach-link" disabled=${busy} onClick=${() => actions.removeCoachSkip(k, skipLabel(k))}>Undo</button></li>`)}</ul>`}
-      <div class="coach-actions">
-        <button class="btn btn-primary btn-sm" disabled=${busy}
-          onClick=${async () => { await actions.setCoachGoals(picked); setSettings(false); }}>Save</button>
-      </div></div>`}
-  </section>`;
+  return html`
+    <div class="scrim" onClick=${onClose}></div>
+    <div class="dialog coach-dialog" role="dialog" aria-modal="true" aria-labelledby="coach-title">
+      <button class="icon-btn dialog-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
+      <div class="coach-head">
+        <span class="coach-badge big" aria-hidden="true"><${Icon} name="sparkle" size=${22} /></span>
+        <div><h2 id="coach-title">Your coach</h2><span class="coach-date">${today}</span></div>
+      </div>
+      <p class="coach-big">${n.line}</p>
+      ${n.more && html`<p class="coach-text">${n.more}</p>`}
+      ${n.heads_up && html`<div class="coach-box warn"><${Icon} name="alert" size=${18} /><div><p>${n.heads_up}</p>
+        ${warn && html`<button class="btn btn-ghost btn-sm" onClick=${() => see(warn.slot_id)}>See class</button>`}</div></div>`}
+      ${pick && html`<div class="coach-box"><div><span class="coach-box-label">A class idea</span><p>${n.suggestion}</p>
+        <div class="coach-ask">
+          <button class="btn btn-primary btn-sm" onClick=${() => see(pick.slot_id)}>See class</button>
+          ${!asking && html`<button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => setAsking(true)}>Not for me</button>`}
+        </div>
+        ${asking && html`<div class="coach-ask"><span class="coach-sub">What's off?</span>
+          <button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => notFor(pick, "time")}>Wrong time</button>
+          <button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => notFor(pick, "class")}>Not my kind of class</button>
+          <button class="coach-link coach-quiet" onClick=${() => setAsking(false)}>Cancel</button></div>`}</div></div>`}
+
+      <div class="coach-settings">
+        <button class="coach-goals-toggle" aria-expanded=${settings} onClick=${() => { setPicked(goals ?? []); setSettings(!settings); }}>
+          <span><b>Your goals</b><span class="coach-sub">${goals?.length ? goals.join(", ") : "Tell the coach what you're after"}</span></span>
+          <${Icon} name="chevR" size=${16} /></button>
+        ${settings && html`<div class="coach-goals">
+          <p class="coach-sub">What are you after? It helps the coach pick classes now and then.</p>
+          <div class="coach-chips">${COACH_GOALS.map((g) => html`<button class="chip ${picked.includes(g) ? "on" : ""}" aria-pressed=${picked.includes(g)} onClick=${() => toggle(g)}>${g}</button>`)}</div>
+          ${skips.length > 0 && html`
+            <p class="coach-sub">Not suggested to you</p>
+            <ul class="coach-skips">${skips.map((k) => html`<li key=${k.id}><span>${skipLabel(k)}</span>
+              <button class="coach-link" disabled=${busy} onClick=${() => actions.removeCoachSkip(k, skipLabel(k))}>Undo</button></li>`)}</ul>`}
+          <div class="coach-actions">
+            <button class="btn btn-primary btn-sm" disabled=${busy}
+              onClick=${async () => { await actions.setCoachGoals(picked); setSettings(false); }}>Save</button>
+          </div></div>`}
+      </div>
+      <p class="coach-foot">Written by AI from your classes. A new note each day.</p>
+    </div>`;
 }
 
 // The weekly streak, shown above My classes. Links to the Badges page.
@@ -1765,7 +1810,7 @@ function MemberGuide() {
     <ul>
       <li><b>A class suggestion</b> now and then (at most about once a week), only for classes with open spots. <b>Not for me</b> hides it for good.</li>
       <li><b>A heads-up</b> if one of your classes is removed or changed.</li>
-      <li><b>Sundays</b> look back on your week. <b>Coach settings</b> lets you pick what you're after.</li>
+      <li><b>Sundays</b> look back on your week. Tap the coach to read it all and set <b>your goals</b>.</li>
     </ul>
 
     <h2>Badges and your streak</h2>
