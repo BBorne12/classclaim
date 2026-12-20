@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220g";
-import { computeBadges } from "./badges.js?v=20261220g";
+import { createBackend } from "./backend.js?v=20261220h";
+import { computeBadges } from "./badges.js?v=20261220h";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -1844,6 +1844,7 @@ function AdminGuide() {
       ${gCard("green", "Patterns", "A day-and-time grid, fill by class type, how fast classes fill, and a spreadsheet export.")}
     </div>
     ${gShots(gShot("insights", "Class insights"))}
+    <div class="guide-callout"><b>Could come next: confirming attendance.</b> Today ClassClaim knows who booked, but not who came. With the Monon Center's check-in records, such as the front-desk scans, it could show who signed up but didn't attend, no-show rates by class, day and time, and remind members who often miss a class to give the spot back. This would only be built with the Monon Center's agreement.</div>
 
     <h2>Reminders and notifications</h2>
     <p>Push notifications on phones, with email as a fallback.</p>
