@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220i";
-import { computeBadges } from "./badges.js?v=20261220i";
+import { createBackend } from "./backend.js?v=20261220j";
+import { computeBadges } from "./badges.js?v=20261220j";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -783,10 +783,10 @@ function CoachLine({ data, onOpen, actions, busy }) {
   const hasPick = n.suggestion && n.suggestion_slot != null && data.classes.some((c) => c.slot_id === n.suggestion_slot);
   const extra = [n.heads_up && "heads-up", hasPick && "idea"].filter(Boolean);
   return html`
-    <button class="coach-tile" onClick=${() => setOpen(true)} aria-haspopup="dialog" aria-label=${"Your coach: " + n.line.replace(/[.!?]?$/, ".") + " Open for more."}>
+    <button class="coach-tile" onClick=${() => setOpen(true)} aria-haspopup="dialog" aria-label=${"Your Coach: " + n.line.replace(/[.!?]?$/, ".") + " Open for more."}>
       <span class="coach-badge" aria-hidden="true"><${Icon} name="sparkle" size=${18} /></span>
       <span class="coach-tile-body">
-        <span class="coach-title">Your coach</span>
+        <span class="coach-title">Your Coach</span>
         <span class="coach-hello">${n.line}</span>
         ${n.more && html`<span class="coach-peek">${n.more}</span>`}
         <span class="coach-tile-foot">
@@ -832,7 +832,7 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
       <button class="icon-btn dialog-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
       <div class="coach-head">
         <span class="coach-badge big" aria-hidden="true"><${Icon} name="sparkle" size=${22} /></span>
-        <div><h2 id="coach-title">Your coach</h2><span class="coach-date">${today}</span></div>
+        <div><h2 id="coach-title">Your Coach</h2><span class="coach-date">${today}</span></div>
       </div>
       <p class="coach-big">${n.line}</p>
       ${n.more && html`<p class="coach-text">${n.more}</p>`}
@@ -850,10 +850,10 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
 
       <div class="coach-settings">
         <button class="coach-goals-toggle" aria-expanded=${settings} onClick=${() => { setPicked(goals ?? []); setSettings(!settings); }}>
-          <span><b>Your goals</b><span class="coach-sub">${goals?.length ? goals.join(", ") : "Tell the coach what you're after"}</span></span>
+          <span><b>Your goals</b><span class="coach-sub">${goals?.length ? goals.join(", ") : "Tell the coach what you're interested in"}</span></span>
           <${Icon} name="chevR" size=${16} /></button>
         ${settings && html`<div class="coach-goals">
-          <p class="coach-sub">What are you after? It helps the coach pick classes now and then.</p>
+          <p class="coach-sub">What are you interested in? It helps the coach pick classes now and then.</p>
           <div class="coach-chips">${COACH_GOALS.map((g) => html`<button class="chip ${picked.includes(g) ? "on" : ""}" aria-pressed=${picked.includes(g)} onClick=${() => toggle(g)}>${g}</button>`)}</div>
           ${skips.length > 0 && html`
             <p class="coach-sub">Not suggested to you</p>
