@@ -368,7 +368,7 @@ function createDemoBackend() {
       const lim = limitFor(c.name, c.weekday, c.local_time);
       if (lim && new Date(c.opens_at) > now() && !r?.rule_id && r?.status !== "scheduled" && (limitStatus(lim).slots[String(slot_id)] ?? 1) <= 0) {
         const { cap } = limitStatus(lim).room;
-        throw new Error(`This is a popular class, and its ClassClaim auto-book spots for this date are all taken (${cap} of ${cap}). You can still get a reminder when booking opens and book it yourself.`);
+        throw new Error(`This is a popular class, and its AutoBook spots for this date are all taken (${cap} of ${cap}). You can still get a reminder when booking opens and book it yourself.`);
       }
       if (!r) data.requests.push((r = { id: uid(), user_id: "demo", slot_id, created_at: now().toISOString() }));
       Object.assign(r, { join_waitlist, status: "scheduled", message: null });
@@ -380,7 +380,7 @@ function createDemoBackend() {
       const r = data.requests.find((r) => r.slot_id === slot_id);
       const c = data.classes.find((c) => c.slot_id === slot_id);
       if (!r) return { status: "cancelled" };
-      if (r.status === "scheduled") Object.assign(r, { status: "skipped", message: "You turned off auto-booking for this class." });
+      if (r.status === "scheduled") Object.assign(r, { status: "skipped", message: "You turned off AutoBook for this class." });
       else {
         if (r.status === "booked") c.booked -= 1;
         if (r.status === "waitlisted") c.waitlist -= 1;
@@ -396,15 +396,15 @@ function createDemoBackend() {
     },
     async addRule(rule) {
       if (!data.profile.is_admin && data.rules.filter((r) => r.active).length >= (settingsNow().weekly_limit ?? 6)) {
-        throw new Error(`You can auto-book up to ${settingsNow().weekly_limit ?? 6} weekly classes. Turn one off or remove it first.`);
+        throw new Error(`You can have up to ${settingsNow().weekly_limit ?? 6} weekly classes on AutoBook. Turn one off or remove it first.`);
       }
       const lim = limitFor(rule.class_name, rule.weekday, rule.local_time);
       if (lim && limitStatus(lim).room.free <= 0) {
         const { cap } = limitStatus(lim).room;
-        throw new Error(`This popular class's weekly auto-book spots are all taken (${cap} of ${cap}). Tap "Notify me" to get the next one that opens.`);
+        throw new Error(`This popular class's weekly AutoBook spots are all taken (${cap} of ${cap}). Tap "Notify me" to get the next one that opens.`);
       }
       if (data.rules.some((r) => r.class_name === rule.class_name && r.weekday === rule.weekday && r.local_time === rule.local_time)) {
-        throw new Error("You already auto-book that class every week.");
+        throw new Error("That class is already on AutoBook every week.");
       }
       const r = { id: uid(), user_id: "demo", active: true, join_waitlist: true, created_at: now().toISOString(), confirmed_at: now().toISOString(), lapsed: false, ...rule };
       data.rules.push(r);

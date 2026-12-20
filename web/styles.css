@@ -768,50 +768,58 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 
 /* Admin home: tiles that open cards */
 .admin.admin-home { display: flex; flex-direction: column; gap: 12px; max-width: 920px; }
-.admin-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
-.admin-tile {
+.tile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.tile {
   display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 14px 14px 13px; text-align: left; font: inherit; color: var(--text); text-decoration: none; cursor: pointer;
   border: 1px solid var(--border); border-radius: 14px; background: var(--surface);
   box-shadow: 0 1px 2px rgba(16, 24, 56, .05); transition: transform .12s, box-shadow .12s, border-color .12s;
 }
-.admin-tile:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); box-shadow: 0 4px 14px rgba(16, 24, 56, .10); }
-.admin-tile:active { transform: scale(.99); }
-.admin-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.admin-tile-icon { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); }
-.admin-tile-icon.big { width: 44px; height: 44px; border-radius: 12px; }
-.admin-tile-body { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
-.admin-tile-label { font-size: 0.8125rem; font-weight: 700; color: var(--accent); }
-.admin-tile-title { font-size: 1.0625rem; font-weight: 700; line-height: 1.35; }
-.admin-tile-sub { font-size: 0.875rem; line-height: 1.45; color: var(--text-2); }
-.admin-tile-end { align-self: center; display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); }
+.tile:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); box-shadow: 0 4px 14px rgba(16, 24, 56, .10); }
+.tile:active { transform: scale(.99); }
+.tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tile-icon { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); }
+.tile-icon.big { width: 44px; height: 44px; border-radius: 12px; }
+.tile-body { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.tile-label { font-size: 0.8125rem; font-weight: 700; color: var(--accent); }
+.tile-title { font-size: 1.0625rem; font-weight: 700; line-height: 1.35; }
+.tile-sub { font-size: 0.875rem; line-height: 1.45; color: var(--text-2); }
+.tile-end { align-self: center; display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); }
 .admin-nums { display: flex; gap: 18px; margin-top: 2px; }
 .admin-num { display: flex; flex-direction: column; }
 .admin-num b { font-size: 1.375rem; line-height: 1.2; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .admin-num span { font-size: 0.75rem; color: var(--text-2); }
-.admin-tile.blue { border-color: color-mix(in srgb, var(--accent) 28%, var(--border)); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 11%, var(--surface)), var(--surface) 70%); }
-.admin-tile.blue .admin-tile-icon, .admin-card.blue .admin-tile-icon { background: var(--accent); color: #fff; border-radius: 999px; }
-.admin-tile.warm { border-color: color-mix(in srgb, var(--warm) 40%, var(--border)); background: linear-gradient(135deg, color-mix(in srgb, var(--warm) 14%, var(--surface)), var(--surface) 70%); }
-.admin-tile.warm .admin-tile-icon, .admin-card.warm .admin-tile-icon { background: color-mix(in srgb, var(--warm) 20%, var(--surface)); color: var(--warm-ink); }
-.admin-tile.warm .admin-tile-label { color: var(--warm-ink); }
-.admin-tile.quiet { box-shadow: none; }
+.tile.blue { border-color: color-mix(in srgb, var(--accent) 28%, var(--border)); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 11%, var(--surface)), var(--surface) 70%); }
+.tile.blue .tile-icon, .tile-card.blue .tile-icon { background: var(--accent); color: #fff; border-radius: 999px; }
+.tile.warm { border-color: color-mix(in srgb, var(--warm) 40%, var(--border)); background: linear-gradient(135deg, color-mix(in srgb, var(--warm) 14%, var(--surface)), var(--surface) 70%); }
+.tile.warm .tile-icon, .tile-card.warm .tile-icon { background: color-mix(in srgb, var(--warm) 20%, var(--surface)); color: var(--warm-ink); }
+.tile.warm .tile-label { color: var(--warm-ink); }
+.tile.quiet { box-shadow: none; }
 .admin-pause { box-shadow: none; }
 .admin-pause li { align-items: center; }
 .admin-pause .list-main span { white-space: normal; }
-.admin-card { width: min(560px, calc(100vw - 24px)); background: var(--surface); }
-.admin-card.blue { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 9%, var(--surface)), var(--surface) 45%); }
-.admin-card.warm { background: linear-gradient(160deg, color-mix(in srgb, var(--warm) 11%, var(--surface)), var(--surface) 45%); }
-.admin-card .list { box-shadow: none; margin-bottom: 12px; }
-.admin-card .list li { align-items: center; }
-.admin-card .list-main span { white-space: normal; }
-.admin-card .lede { margin-top: 0; }
-.admin-card .sub-head { margin: 16px 0 8px; }
-.admin-card .admin-card-stats { margin: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tile-card { width: min(560px, calc(100vw - 24px)); background: var(--surface); }
+.tile-card.blue { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 9%, var(--surface)), var(--surface) 45%); }
+.tile-card.warm { background: linear-gradient(160deg, color-mix(in srgb, var(--warm) 11%, var(--surface)), var(--surface) 45%); }
+.tile-card .list { box-shadow: none; margin-bottom: 12px; }
+.tile-card .list li { align-items: center; }
+.tile-card .list-main span { white-space: normal; }
+.tile-card .lede { margin-top: 0; }
+.tile-card .sub-head { margin: 16px 0 8px; }
+.tile-card .tile-card-stats { margin: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .list li.stack { flex-wrap: wrap; }
 .list li.stack .request-actions { width: 100%; margin-left: 0; flex-wrap: wrap; }
 @media (max-width: 560px) {
-  .admin-card { width: 100vw; }
+  .tile-card { width: 100vw; }
 }
-.admin-tile-foot { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.tile-foot { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .admin-num span { white-space: nowrap; }
-.admin-card .request .request-actions { width: 100%; margin-left: 46px; }
-.admin-card .request { align-items: flex-start; }
+.tile-card .request .request-actions { width: 100%; margin-left: 46px; }
+.tile-card .request { align-items: flex-start; }
+/* My classes: tiles that open cards */
+.plan-tiles { margin-top: 12px; }
+.tile .pill { align-self: flex-start; }
+.tile-foot .fine { align-self: center; }
+.plan-card .day-group { margin-bottom: 14px; }
+.plan-card .day-group:last-child { margin-bottom: 0; }
+.plan-card .rule { margin-bottom: 8px; }
+.plan-card .sub-head.mt { margin-top: 18px; }

@@ -449,7 +449,7 @@ async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string
 
   const statusOf = new Map((reqs ?? []).map((r) => [r.slot_id, r.status]));
   const standInFor = new Map((reqs ?? []).filter((r) => r.stand_in_for).map((r) => [r.slot_id, r.stand_in_for as string]));
-  const label: Record<string, string> = { booked: "Booked", waitlisted: "Waitlisted", scheduled: "Will auto-book", in_progress: "Booking now" };
+  const label: Record<string, string> = { booked: "Booked", waitlisted: "Waitlisted", scheduled: "On AutoBook", in_progress: "Booking now" };
   const day = new Date(tomorrow + "T12:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" });
   const stop = `${APP_URL}#/email/${await makeToken(p.id, morning ? "stop_morning" : "stop", null, Date.now() + 120 * 86400e3)}`;
   const rows: string[] = [], lines: string[] = [];
@@ -637,7 +637,7 @@ Write it like a friendly front-desk regular who knows them, not a fitness app. W
 On Sundays you're given a recap of their last week (Sunday to Saturday). That day, the line looks back on it (what they did, the streak, any badge), and "more" can look ahead to the new week.
 
 Two optional extras, both usually null:
-- heads_up: only for something they need to know about a class they're booked or auto-booked for: it was removed from the schedule (point to the closest alternative with room), or it's a substitute or renamed class. One sentence. Set heads_up_slot to the #number of the class it's about, or null.
+- heads_up: only for something they need to know about a class they're booked for or have on AutoBook (the app's name for weekly booking; always write it as one word, AutoBook): it was removed from the schedule (point to the closest alternative with room), or it's a substitute or renamed class. One sentence. Set heads_up_slot to the #number of the class it's about, or null.
 - suggestion: only when you're told a suggestion is allowed, and only if one class in the schedule clearly fits them (same instructor or type as what they like, a time they're free, or it would help a badge or streak they're close to). One sentence with the reason. Set suggestion_slot to its #number. Most days, leave it null.
 
 Rules:
@@ -803,11 +803,11 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
     `Total classes taken: ${(history ?? []).filter((h: { st: string; s: string }) => h.st === "booked" && new Date(h.s) <= ctx.now).length}`,
     `Badges just earned: ${(recentAwards ?? []).map((a) => `${a.title} (${a.detail})`).join("; ") || "none in the last few days"}`,
     `Badges they're close to: ${close.map((b) => `${b.name}: ${b.desc} (${b.progress!.text})`).join("; ") || "none right now"}`,
-    `Weekly auto-books: ${(rules ?? []).map((r) => `${r.class_name}, ${WEEKDAYS[r.weekday]}s ${hhmmText(r.local_time)}${!r.active ? " (turned off)" : r.lapsed ? " (paused)" : ""}`).join("; ") || "none"}`,
+    `Weekly AutoBook classes: ${(rules ?? []).map((r) => `${r.class_name}, ${WEEKDAYS[r.weekday]}s ${hhmmText(r.local_time)}${!r.active ? " (turned off)" : r.lapsed ? " (paused)" : ""}`).join("; ") || "none"}`,
     `Upcoming classes:\n${upcoming.map((r) => {
       const c = r.cls!;
       const st = r.status === "class_removed" ? "REMOVED from the schedule"
-        : r.status === "waitlisted" ? "on the waitlist" : r.status === "booked" ? "booked" : "will be auto-booked when booking opens";
+        : r.status === "waitlisted" ? "on the waitlist" : r.status === "booked" ? "booked" : "on AutoBook, to be booked when booking opens";
       return `- #${c.slot_id} ${coachSpan(c)} ${shortName(c.name)} (${c.instructor || "no instructor"}): ${st}${r.stand_in_for ? `; listed in place of their weekly ${r.stand_in_for}` : ""}`;
     }).join("\n") || "none"}`,
     `Past classes (last ~10 weeks):\n${[...byClass].map(([k, e]) => `- ${k}: attended ${e.attended}${e.cancelled ? `, cancelled ${e.cancelled}` : ""}`).join("\n") || "none yet"}`,
@@ -951,18 +951,18 @@ async function offerLimitSpots() {
     const url = `${APP_URL}#/plan`;
     const title = `A weekly spot opened: ${o.class_name}`;
     const ok = await pushTo(o.user_id, {
-      title, body: `${when}. It's held for you until ${until}. Tap to set up weekly auto-book.`, url, tag: `limit-${o.class_name}-${o.weekday}-${o.local_time}`,
+      title, body: `${when}. It's held for you until ${until}. Tap to put it on AutoBook.`, url, tag: `limit-${o.class_name}-${o.weekday}-${o.local_time}`,
     }).catch(() => 0);
     if (ok) { pushed++; continue; }
     const { data: p } = await db.from("profiles").select("*").eq("id", o.user_id).single();
     if (!p || !RESEND_API_KEY || !EMAIL_FROM) continue;
-    const inner = `<p style="font-size:15px">A weekly auto-book spot opened up in a popular class you're waiting for:</p>
+    const inner = `<p style="font-size:15px">A weekly AutoBook spot opened up in a popular class you're waiting for:</p>
       <p style="font-size:16px;margin:14px 0"><b>${esc(o.class_name)}</b><br><span style="color:#4a4f59;font-size:14px">${esc(when)}</span></p>
       <p style="font-size:15px">It's held for you until <b>${esc(until)}</b>. After that it goes to the next person in line.</p>
-      <p style="margin:18px 0">${btn(url, "Set up weekly auto-book", true)}</p>`;
+      <p style="margin:18px 0">${btn(url, "Put it on AutoBook", true)}</p>`;
     const footer = `You asked to be told when a weekly spot opens in this class. Popular classes keep some spots for people who book by hand.`;
     await sendEmail(p.email, title, emailShell(p as Profile, inner, footer),
-      `A weekly auto-book spot opened in ${o.class_name} (${when}). It's held for you until ${until}.\n\nSet it up: ${url}`)
+      `A weekly AutoBook spot opened in ${o.class_name} (${when}). It's held for you until ${until}.\n\nSet it up: ${url}`)
       .then(() => emailed++).catch((e) => console.error("limit offer email failed", e));
   }
   return { offered: offers?.length ?? 0, pushed, emailed };
@@ -1318,7 +1318,7 @@ async function checkinNotice(p: Profile & { confirm_email?: boolean }, rules: Pe
   }
   const n = rules.length, cls = `weekly class${n === 1 ? "" : "es"}`;
   const when = lastDay ? "<b>Today is the last day</b>" : `Please confirm by <b>${esc(info.deadline)}</b> (end of day)`;
-  const inner = `<p style="font-size:15px">It's time for the monthly check-in. ClassClaim is auto-booking ${n === 1 ? "this" : "these"} ${cls} for you.
+  const inner = `<p style="font-size:15px">It's time for the monthly check-in. ClassClaim has ${n === 1 ? "this" : "these"} ${cls} on AutoBook for you.
       ${when} to keep ${n === 1 ? "it" : "them"} going. Anything not kept will be paused. Classes already scheduled still book, and you can turn paused ones back on any time.</p>
     <p style="margin:18px 0">${btn(all, n === 1 ? "Keep it" : `Keep all ${n}`, true)}</p>
     <table style="width:100%;border-collapse:collapse">${rows.join("")}</table>
@@ -1329,7 +1329,7 @@ async function checkinNotice(p: Profile & { confirm_email?: boolean }, rules: Pe
   let emailed = false;
   if ((p.confirm_email !== false || test) && RESEND_API_KEY && EMAIL_FROM) { await sendEmail(p.email, subject, emailShell(p, inner, footer), text, stop); emailed = true; }
   await pushTo(p.id, { title: lastDay ? "Last day to confirm your weekly classes" : "Confirm your weekly classes",
-    body: `Keep auto-booking ${n} ${cls}: confirm by ${info.deadline}.`, url: `${APP_URL}#/plan`, tag: "checkin" }).catch(() => 0);
+    body: `Keep ${n} ${cls} on AutoBook: confirm by ${info.deadline}.`, url: `${APP_URL}#/plan`, tag: "checkin" }).catch(() => 0);
   return emailed;
 }
 
@@ -1337,15 +1337,15 @@ async function pausedNotice(p: Profile & { confirm_email?: boolean }, rules: Pen
   const resume = `${APP_URL}#/email/${await makeToken(p.id, "confirm", null, Date.now() + 60 * 86400e3)}`;
   const n = rules.length, cls = `weekly class${n === 1 ? "" : "es"}`;
   const list = rules.map((r) => `<li><b>${esc(r.class_name)}</b>, ${esc(ruleWhen(r))}</li>`).join("");
-  const inner = `<p style="font-size:15px">Your ${cls} ${n === 1 ? "wasn't" : "weren't"} confirmed this month, so ClassClaim paused auto-booking for:</p>
+  const inner = `<p style="font-size:15px">Your ${cls} ${n === 1 ? "wasn't" : "weren't"} confirmed this month, so ClassClaim paused AutoBook for:</p>
     <ul style="color:#4a4f59;padding-left:18px">${list}</ul>
     <p style="font-size:15px">Classes that were already scheduled will still book. Want ${n === 1 ? "it" : "them"} back?</p>
     <p style="margin:18px 0">${btn(resume, "Turn back on", true)}</p>`;
   if (p.confirm_email !== false && RESEND_API_KEY && EMAIL_FROM) {
-    await sendEmail(p.email, `Weekly auto-booking paused`, emailShell(p, inner, "You can also turn them back on under My classes in the app."),
-      `Not confirmed this month, so auto-booking is paused for:\n${rules.map((r) => `- ${r.class_name}, ${ruleWhen(r)}`).join("\n")}\n\nTurn back on: ${resume}`);
+    await sendEmail(p.email, `AutoBook paused`, emailShell(p, inner, "You can also turn them back on under My classes in the app."),
+      `Not confirmed this month, so AutoBook is paused for:\n${rules.map((r) => `- ${r.class_name}, ${ruleWhen(r)}`).join("\n")}\n\nTurn back on: ${resume}`);
   }
-  await pushTo(p.id, { title: "Weekly auto-booking paused", body: `${n} ${cls} weren't confirmed. Tap to turn them back on.`, url: `${APP_URL}#/plan`, tag: "checkin" }).catch(() => 0);
+  await pushTo(p.id, { title: "AutoBook paused", body: `${n} ${cls} weren't confirmed. Tap to turn them back on.`, url: `${APP_URL}#/plan`, tag: "checkin" }).catch(() => 0);
 }
 
 // Runs every hour (from the digest job).
@@ -1634,7 +1634,7 @@ async function requestClass(me: Profile, slotId: number, joinWaitlist: boolean) 
       { p_name: k.name, p_weekday: k.weekday, p_time: k.local_time, p_slot: slotId, p_uid: me.id });
     if (re) throw re;
     if (room && room.free <= 0) {
-      throw new HttpError(409, `This is a popular class, and its ClassClaim auto-book spots for this date are all taken (${room.cap} of ${room.cap}). You can still get a reminder when booking opens and book it yourself.`);
+      throw new HttpError(409, `This is a popular class, and its AutoBook spots for this date are all taken (${room.cap} of ${room.cap}). You can still get a reminder when booking opens and book it yourself.`);
     }
   }
   const { data: r, error } = await db.from("requests").upsert({
@@ -1660,7 +1660,7 @@ async function cancelClass(me: Profile, slotId: number, via: "app" | "link" = "a
   const { data: r } = await db.from("requests").select("*").eq("user_id", me.id).eq("slot_id", slotId).maybeSingle();
   const now = new Date().toISOString();
   if (r && r.status === "scheduled") {
-    await db.from("requests").update({ status: "skipped", completed_at: now, message: "You turned off auto-booking for this class." }).eq("id", r.id);
+    await db.from("requests").update({ status: "skipped", completed_at: now, message: "You turned off AutoBook for this class." }).eq("id", r.id);
     return { status: "skipped" };
   }
   const ss = new SuperSaaS(mononLogin(me));
