@@ -549,7 +549,7 @@ Two optional extras, both usually null:
 - suggestion: only when you're told a suggestion is allowed, and only if one class in the schedule clearly fits them (same instructor or type as what they like, a time they're free, or it would help a badge or streak they're close to). One sentence with the reason. Set suggestion_slot to its #number. Most days, leave it null.
 
 Rules:
-- Only mention classes that are in the schedule list or their own classes.
+- Only mention classes that are in the schedule list or their own classes. Never write the #numbers in your text; they are only for the _slot fields.
 - "Now" tells you the day and time. Name other days by weekday.
 - Be fair to other members: suggest only classes with open spots, never a full class or its waitlist.
 - No medical, injury, diet, weight or body comments.
@@ -673,8 +673,10 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
 
   // A suggestion is allowed about once a week.
   const suggestOk = !prev?.last_suggested_at || ctx.now.getTime() - new Date(prev.last_suggested_at).getTime() > SUGGEST_EVERY_DAYS * 86400e3;
-  const isNew = !!p.created_at && ctx.now.getTime() - new Date(p.created_at).getTime() < NEW_MEMBER_DAYS * 86400e3;
   const recent = ((prev?.recent_lines ?? []) as string[]).slice(0, 5);
+  // "Welcome" once: new this week, and not already welcomed.
+  const isNew = !!p.created_at && ctx.now.getTime() - new Date(p.created_at).getTime() < NEW_MEMBER_DAYS * 86400e3
+    && !recent.some((l) => /\bwelcome\b/i.test(l));
   const recap = isSunday(ctx.now) ? await weekRecap(p.id, ctx.now, history ?? []) : null;
 
   // A new line each day, and again when something they'd notice changes.
@@ -758,6 +760,9 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
     o.line = o.line.replace(/^\s*welcome( back)?,?\s+[^.,!]*[.,!]\s*/i, "");
     o.line = o.line.charAt(0).toUpperCase() + o.line.slice(1);
   }
+  // The #numbers are for us, not for members.
+  const noIds = (t: string | null) => t && t.replace(/,?\s*\(?#\d{4,}\)?/g, "").replace(/\s+([.,;])/g, "$1");
+  o.line = noIds(o.line)!; o.more = noIds(o.more); o.heads_up = noIds(o.heads_up); o.suggestion = noIds(o.suggestion);
   const slot = (n: unknown) => (typeof n === "number" && ctx.byId.has(n) ? n : null);
   const out: CoachLine = {
     line: clip(o.line, 160)!, more: clip(o.more, 240),
