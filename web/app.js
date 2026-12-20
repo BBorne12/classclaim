@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261219f";
-import { computeBadges } from "./badges.js?v=20261219f";
+import { createBackend } from "./backend.js?v=20261220a";
+import { computeBadges } from "./badges.js?v=20261220a";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -772,70 +772,52 @@ const aheadText = (n) => n === 0 ? "You're the first ClassClaim member on this w
   : `${n} ClassClaim member${n === 1 ? " is" : "s are"} ahead of you on this waitlist.`;
 const aheadShort = (n) => n === 0 ? "First ClassClaim member" : `${n} ClassClaim member${n === 1 ? "" : "s"} ahead`;
 
-// The AI coach, at the top of My classes: up to three short notes written by the server each day
-// (or when the member's classes change). New members are asked what they're after first.
+// The AI coach, at the top of My classes: one personal line a day written by the server (about their
+// streak, badges and classes), a heads-up when needed, and now and then a class suggestion.
 const COACH_GOALS = ["Strength", "Cardio", "Yoga and stretch", "Water", "Low impact", "Mornings", "Evenings", "Weekends"];
-const COACH_ICON = { heads_up: "alert", suggestion: "plus", balance: "chart", automate: "repeat", cheer: "heart" };
-function CoachCard({ data, onOpen, actions, busy }) {
-  const notes = data.coach?.notes ?? [];
+function CoachLine({ data, onOpen, actions, busy }) {
+  const n = data.coach?.notes?.[0];
   const goals = data.profile.coach_goals;
-  const newMember = !goals && !notes.length && !data.requests.length && !data.rules.length;
-  const [editing, setEditing] = useState(false);
+  const [settings, setSettings] = useState(false);
   const [picked, setPicked] = useState(goals ?? []);
-  const [hidden, setHidden] = useState(() => localStorage.getItem("cc-coach-hide"));
-  const [asking, setAsking] = useState(null); // index of the note showing "Wrong time / Not my kind"
-  const [gone, setGone] = useState({});      // notes waved off, hidden while the coach writes new ones
-  if (data.settings?.coach_enabled === false) return null;
+  const [asking, setAsking] = useState(false);
+  const [waved, setWaved] = useState(null); // the generated_at whose suggestion was waved off
+  if (data.settings?.coach_enabled === false || !n?.line) return null;
   const skips = data.coachSkips ?? [];
   const skipLabel = (k) => k.kind === "class" ? k.class_name : `${DAYS[k.weekday]}s at ${hhmmLabel(k.local_time)}`;
-  const notFor = (i, c, kind) => {
-    setAsking(null);
-    setGone({ ...gone, [(data.coach?.generated_at ?? "") + i]: true });
+  const byId = new Map(data.classes.map((c) => [c.slot_id, c]));
+  const warn = n.heads_up_slot != null ? byId.get(n.heads_up_slot) : null;
+  const pick = n.suggestion && waved !== data.coach.generated_at ? byId.get(n.suggestion_slot) : null;
+  const notFor = (c, kind) => {
+    setAsking(false); setWaved(data.coach.generated_at);
     actions.addCoachSkip(kind === "class" ? { kind, class_name: c.name } : { kind, weekday: c.weekday, local_time: c.local_time },
       kind === "class" ? `Got it. No more ${c.name} suggestions.` : `Got it. No more suggestions for ${DAYS[c.weekday]}s at ${hhmmLabel(c.local_time)}.`);
   };
-  const hide = () => { localStorage.setItem("cc-coach-hide", data.coach?.generated_at ?? ""); setHidden(data.coach?.generated_at ?? ""); };
+  const toggle = (g) => setPicked(picked.includes(g) ? picked.filter((x) => x !== g) : [...picked, g]);
 
-  if (editing || (newMember && hidden !== "welcome")) {
-    const toggle = (g) => setPicked(picked.includes(g) ? picked.filter((x) => x !== g) : [...picked, g]);
-    const close = () => { setEditing(false); if (newMember) { localStorage.setItem("cc-coach-hide", "welcome"); setHidden("welcome"); } };
-    return html`<section class="coach" aria-label="Your coach">
-      <div class="coach-head"><span><${Icon} name="bolt" size=${15} />Your coach</span>
-        <button class="icon-btn" onClick=${close} aria-label="Not now"><${Icon} name="x" size=${16} /></button></div>
-      <p class="coach-text">${editing ? "What are you after? Pick any that fit." : "Welcome! What are you after? Pick a few and I'll suggest classes each week."}</p>
+  return html`<section class="coach-line" aria-label="From your coach">
+    <p class="coach-hello">${n.line}</p>
+    ${n.more && html`<p class="coach-more">${n.more}</p>`}
+    ${n.heads_up && html`<p class="coach-more coach-warn">${n.heads_up}${warn && html` <button class="coach-link" onClick=${() => onOpen(warn.slot_id)}>See class</button>`}</p>`}
+    ${pick && html`<p class="coach-more">${n.suggestion} <button class="coach-link" onClick=${() => onOpen(pick.slot_id)}>See class</button>
+      ${!asking && html`<button class="coach-link coach-quiet" disabled=${busy} onClick=${() => setAsking(true)}>Not for me</button>`}</p>
+      ${asking && html`<div class="coach-ask">
+        <button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => notFor(pick, "time")}>Wrong time</button>
+        <button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => notFor(pick, "class")}>Not my kind of class</button>
+        <button class="coach-link coach-quiet" onClick=${() => setAsking(false)}>Cancel</button></div>`}`}
+    <p class="coach-foot">From your AI coach · <button class="coach-link coach-quiet" aria-expanded=${settings}
+      onClick=${() => { setPicked(goals ?? []); setSettings(!settings); }}>${settings ? "Close" : "Coach settings"}</button></p>
+    ${settings && html`<div class="coach-settings">
+      <p class="coach-sub">What are you after? It helps the coach pick classes now and then.</p>
       <div class="coach-chips">${COACH_GOALS.map((g) => html`<button class="chip ${picked.includes(g) ? "on" : ""}" aria-pressed=${picked.includes(g)} onClick=${() => toggle(g)}>${g}</button>`)}</div>
-      ${editing && skips.length > 0 && html`
-        <p class="coach-text coach-sub">Not suggested to you</p>
+      ${skips.length > 0 && html`
+        <p class="coach-sub">Not suggested to you</p>
         <ul class="coach-skips">${skips.map((k) => html`<li key=${k.id}><span>${skipLabel(k)}</span>
           <button class="coach-link" disabled=${busy} onClick=${() => actions.removeCoachSkip(k, skipLabel(k))}>Undo</button></li>`)}</ul>`}
       <div class="coach-actions">
-        <button class="btn btn-primary btn-sm" disabled=${busy || !picked.length}
-          onClick=${async () => { await actions.setCoachGoals(picked); setEditing(false); }}>Save</button>
-      </div>
-    </section>`;
-  }
-  const shown = notes.map((n, i) => ({ n, i })).filter(({ i }) => !gone[(data.coach?.generated_at ?? "") + i]);
-  if (!shown.length || hidden === data.coach?.generated_at) return null;
-  const byId = new Map(data.classes.map((c) => [c.slot_id, c]));
-  return html`<section class="coach" aria-label="Your coach">
-    <div class="coach-head"><span><${Icon} name="bolt" size=${15} />Your coach this week</span>
-      <button class="icon-btn" onClick=${hide} aria-label="Hide until there's something new"><${Icon} name="x" size=${16} /></button></div>
-    <ul class="coach-notes">
-      ${shown.map(({ n, i }) => {
-        const c = n.slot_id != null ? byId.get(n.slot_id) : null;
-        const canSkip = c && (n.kind === "suggestion" || n.kind === "balance");
-        return html`<li key=${i} class=${"coach-" + n.kind}>
-          <${Icon} name=${COACH_ICON[n.kind] ?? "info"} size=${15} />
-          <span>${n.text}${c && html` <button class="coach-link" onClick=${() => onOpen(c.slot_id)}>See class</button>`}${canSkip && asking !== i && html`
-            <button class="coach-link coach-quiet" disabled=${busy} onClick=${() => setAsking(i)}>Not for me</button>`}
-            ${canSkip && asking === i && html`<span class="coach-ask">
-              <button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => notFor(i, c, "time")}>Wrong time</button>
-              <button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => notFor(i, c, "class")}>Not my kind of class</button>
-              <button class="coach-link coach-quiet" onClick=${() => setAsking(null)}>Cancel</button></span>`}</span>
-        </li>`;
-      })}
-    </ul>
-    <p class="coach-foot">Written by AI from your classes. Check details on the schedule. <button class="coach-link" onClick=${() => { setPicked(goals ?? []); setEditing(true); }}>${goals?.length ? "Change goals" : "Set goals"}${skips.length ? ` (${skips.length} hidden)` : ""}</button></p>
+        <button class="btn btn-primary btn-sm" disabled=${busy}
+          onClick=${async () => { await actions.setCoachGoals(picked); setSettings(false); }}>Save</button>
+      </div></div>`}
   </section>`;
 }
 
@@ -948,7 +930,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
       </span>
     </div>`)}
     ${ck?.due && html`<${CheckinBanner} data=${data} now=${now} actions=${actions} busy=${busy} />`}
-    <${CoachCard} data=${data} onOpen=${onOpen} actions=${actions} busy=${busy} />
+    <${CoachLine} data=${data} onOpen=${onOpen} actions=${actions} busy=${busy} />
     <${StreakChip} b=${data.badges} />
     <div class="plan-switch" role="tablist">
       ${seg("coming", "Coming up")}

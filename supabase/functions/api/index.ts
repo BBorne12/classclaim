@@ -466,17 +466,27 @@ async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string
     : ch.kind === "time" ? `${ch.class_name} moved: ${ch.old_value} → ${ch.new_value}.`
     : `${ch.class_name} on ${fmtWhen(ch.starts_at)}: ${ch.kind} changed from ${ch.old_value ?? "—"} to ${ch.new_value ?? "—"}.`);
   const first = p.full_name?.split(" ")[0];
+  // The coach's line for today (morning email only).
+  const cl = morning ? await coachLineFor(p.id) : null;
+  const coachHtml = cl ? `<div style="margin:4px 0 18px;padding:12px 14px;background:#f3f5fb;border-radius:10px">
+      <div style="font-size:16px;font-weight:600;color:#16181d;line-height:1.4">${esc(cl.line)}</div>
+      ${cl.more ? `<div style="font-size:14px;color:#4a4f59;line-height:1.5;margin-top:4px">${esc(cl.more)}</div>` : ""}
+      ${cl.heads_up ? `<div style="font-size:14px;color:#a86500;line-height:1.5;margin-top:6px">${esc(cl.heads_up)}</div>` : ""}
+      ${cl.suggestion ? `<div style="font-size:14px;color:#4a4f59;line-height:1.5;margin-top:6px">${esc(cl.suggestion)} <a href="${APP_URL}#/plan" style="color:#3b5bdb;font-weight:600;text-decoration:none">See it</a></div>` : ""}
+    </div>` : "";
+  const coachText = cl ? [cl.line, cl.more, cl.heads_up, cl.suggestion].filter(Boolean).join(" ") + "\n\n" : "";
   const html = `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;padding:8px 4px;color:#16181d">
     <table role="presentation" style="border-collapse:collapse;margin:0 0 14px"><tr>
       <td style="padding:0 10px 0 0;vertical-align:middle"><a href="${APP_URL}"><img src="${APP_URL.replace(/\/?$/, "/")}icons/icon-192.png" width="36" height="36" alt="ClassClaim" style="display:block;border:0;border-radius:8px" /></a></td>
       <td style="vertical-align:middle;font-size:18px;font-weight:700;color:#16181d">ClassClaim</td></tr></table>
     <p style="font-size:15px">${first ? `Hi ${esc(first)},` : "Hi,"} here's what you have ${when}, <b>${esc(day)}</b>.</p>
+    ${coachHtml}
     ${rows.length ? `<table style="width:100%;border-collapse:collapse">${rows.join("")}</table>` : `<p style="color:#4a4f59">Nothing on your schedule for ${when}.</p>`}
     ${changeText.length ? `<p style="margin-top:18px;font-weight:700">Changes to your classes</p><ul style="color:#4a4f59;padding-left:18px">${changeText.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
     ${badgeLines.length ? `<p style="margin-top:18px;font-weight:700">New badge${badgeLines.length === 1 ? "" : "s"}</p><ul style="color:#4a4f59;padding-left:18px">${badgeLines.map((a) => `<li><b style="color:#16181d">${esc(a.title)}</b>: ${esc(a.detail)}</li>`).join("")}</ul><p style="margin:6px 0 0"><a href="${APP_URL}#/badges" style="color:#3b5bdb;font-weight:600;text-decoration:none">See your badges</a></p>` : ""}
     <p style="margin-top:22px"><a href="${APP_URL}" style="color:#3b5bdb;font-weight:600;text-decoration:none">Open ClassClaim</a></p>
     <p style="color:#8b909b;font-size:12px;margin-top:26px">${morning ? "You get this each morning you have classes that day." : "You get this each evening you have classes the next day."} <a href="${stop}" style="color:#8b909b">Stop these emails</a></p></div>`;
-  const text = `Here's what you have ${when}, ${day}.\n\n${lines.join("\n\n") || `Nothing on your schedule for ${when}.`}` +
+  const text = `${coachText}Here's what you have ${when}, ${day}.\n\n${lines.join("\n\n") || `Nothing on your schedule for ${when}.`}` +
     `${changeText.length ? `\n\nChanges:\n- ${changeText.join("\n- ")}` : ""}` +
     `${badgeLines.length ? `\n\nNew badges:\n- ${badgeLines.map((a) => `${a.title}: ${a.detail}`).join("\n- ")}\nSee your badges: ${APP_URL}#/badges` : ""}` +
     `\n\nOpen ClassClaim: ${APP_URL}\nStop these emails: ${stop}`;
@@ -504,65 +514,64 @@ async function digest() {
 }
 
 // ---------------------------------------------------------------------------
-// AI coach (0016_coach.sql): a short card at the top of My classes. Each hour, members whose
-// classes changed (or who haven't had notes yet today) get fresh notes from Claude Haiku.
+// AI coach (0016, 0018): one personal line a day at the top of My classes and in the morning email,
+// written by Claude Haiku from the member's classes, streak and badges, with an occasional class suggestion.
+// Rewritten each day, and again when something they'd notice changes.
 // Needs the ANTHROPIC_API_KEY secret; the admin can turn it off in Settings.
 
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
 const COACH_MODEL = "claude-haiku-5-5";
-const COACH_KINDS = ["heads_up", "suggestion", "balance", "automate", "cheer"] as const;
 const FORMAT_NAMES: Record<number, string> = { 1: "cardio", 2: "mind/body", 4: "strength", 10: "aqua", 14: "seniors" };
+const SUGGEST_EVERY_DAYS = 6; // a class suggestion at most about once a week
 
-const COACH_SYSTEM = `You write the coach card for ClassClaim, an app that books group fitness classes at the Monon Community Center (Carmel, Indiana) for its members. The card sits at the top of the member's "My classes" page, above their list of upcoming classes.
+const COACH_SYSTEM = `You are the coach in ClassClaim, an app that books group fitness classes at the Monon Community Center (Carmel, Indiana) for its members. Each day you write one short, personal line that sits at the top of the member's "My classes" page and in their morning email.
 
-You get the schedule for the next several days (each class has a #number) and the member's weekly auto-books, upcoming classes and recent history. Write 0 to 3 notes, most useful first. Each note is one or two short sentences, under 200 characters, warm and plain. No emoji, no hype.
+The line should make the app feel like it knows them: notice what they've been doing and encourage them. Good things to notice:
+- their weekly streak (weeks in a row with the goal number of classes, Sunday to Saturday): how long it is, or how close this week is to keeping it going
+- a badge they're close to earning, or one they just earned
+- a pattern in what they take (a regular class, a favorite instructor, early mornings, a nice mix)
+- what's coming up for them today or this week
 
-Kinds:
-- heads_up: something about a class they're booked or auto-booked for that they should know: it was removed from the schedule (suggest the closest alternative that has room), it's a substitute or renamed class, or the day is unusually packed.
-- suggestion: one specific class from the schedule that fits what they already take (same instructor, same type, or a time they're free), with a brief reason.
-- balance: an observation about their mix of cardio, strength, flexibility and rest days.
-- automate: they booked the same weekly class by hand two or more times and don't auto-book it; suggest turning on "Every week".
-- cheer: brief encouragement, only when nothing more useful applies.
+Write it like a friendly front-desk regular who knows them, not a fitness app. Warm, plain, specific to them. No emoji, no exclamation marks, no hype words ("crush", "beast", "smash"), no guilt. "line" is one sentence under 90 characters. "more" is an optional second sentence under 150 characters that adds a specific detail; use null if the line says enough.
+
+Two optional extras, both usually null:
+- heads_up: only for something they need to know about a class they're booked or auto-booked for: it was removed from the schedule (point to the closest alternative with room), or it's a substitute or renamed class. One sentence. Set heads_up_slot to the #number of the class it's about, or null.
+- suggestion: only when you're told a suggestion is allowed, and only if one class in the schedule clearly fits them (same instructor or type as what they like, a time they're free, or it would help a badge or streak they're close to). One sentence with the reason. Set suggestion_slot to its #number. Most days, leave it null.
 
 Rules:
-- Only mention classes that are in the schedule list. When a note is about one specific class in the list, set slot_id to its #number; otherwise null.
-- Name days by weekday ("Thursday", "Wednesday at 9:30 AM"). Never say "today" or "tomorrow".
-- Be fair to other members: suggest classes that have open spots, never a full class or its waitlist. If they often cancel a class, it's fine to gently ask whether they still want it, so the spot can go to someone else.
-- No medical, injury, diet or body comments.
-- Don't just restate their upcoming list; each note should tell them something new.
-- If nothing is genuinely useful, return an empty list.
-- Use their first name at most once.`;
+- Only mention classes that are in the schedule list or their own classes.
+- "Now" tells you the day and time. Name other days by weekday.
+- Be fair to other members: suggest only classes with open spots, never a full class or its waitlist.
+- No medical, injury, diet, weight or body comments.
+- Use their first name at most once, and not every day.
+- Badge names are in title case in the app; use them as given.`;
 
 const COACH_SCHEMA = {
   type: "object",
   properties: {
-    notes: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          kind: { type: "string", enum: [...COACH_KINDS] },
-          text: { type: "string" },
-          slot_id: { type: ["integer", "null"] },
-        },
-        required: ["kind", "text", "slot_id"],
-        additionalProperties: false,
-      },
-    },
+    line: { type: "string" },
+    more: { type: ["string", "null"] },
+    heads_up: { type: ["string", "null"] },
+    heads_up_slot: { type: ["integer", "null"] },
+    suggestion: { type: ["string", "null"] },
+    suggestion_slot: { type: ["integer", "null"] },
   },
-  required: ["notes"],
+  required: ["line", "more", "heads_up", "heads_up_slot", "suggestion", "suggestion_slot"],
   additionalProperties: false,
 } as const;
 
-type CoachNote = { kind: string; text: string; slot_id: number | null };
+// Saved in coach_notes.notes (one object): what the app and the morning email show.
+type CoachLine = { line: string; more: string | null; heads_up: string | null; heads_up_slot: number | null; suggestion: string | null; suggestion_slot: number | null };
 type CoachClass = { slot_id: number; name: string; instructor: string | null; format: number | null; capacity: number | null; booked: number | null;
   waitlist: number | null; starts_at: string; ends_at: string; opens_at: string; weekday: number; local_time: string; removed_at: string | null };
 type CoachReq = { user_id: string; slot_id: number; status: string; rule_id: string | null; stand_in_for: string | null; cls: CoachClass | null };
+type BadgeFull = BadgeInfo & { desc: string; earned: boolean; progress?: { have: number; need: number; text: string } };
 
 const coachWhen = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const shortName = (s: string) => (s.length > 60 ? s.slice(0, 57) + "..." : s);
 // "Sun, Dec 20, 9:30 AM-10:45 AM": with the end time, so the coach can tell when classes overlap.
 const coachSpan = (c: { starts_at: string; ends_at: string }) => `${coachWhen(c.starts_at)}-${timeOnly(c.ends_at)}`;
+const clip = (s: unknown, n: number) => (typeof s === "string" && s.trim() ? s.trim().slice(0, n) : null);
 
 async function sha(s: string) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
@@ -591,12 +600,15 @@ async function coachContext() {
 async function coachFor(p: { id: string; full_name: string | null; coach_goals: string[] | null }, ctx: Awaited<ReturnType<typeof coachContext>>,
   opts: { force?: boolean } = {}) {
   const since = new Date(ctx.now.getTime() - 75 * 86400e3).toISOString();
-  const [{ data: reqs }, { data: rules }, { data: prev }, { data: skipRows }] = await Promise.all([
+  const [{ data: reqs }, { data: rules }, { data: prev }, { data: skipRows }, { data: history }, { data: recentAwards }] = await Promise.all([
     db.from("requests").select("user_id,slot_id,status,rule_id,stand_in_for,cls:classes(slot_id,name,instructor,format,capacity,booked,waitlist,starts_at,ends_at,opens_at,weekday,local_time,removed_at)")
       .eq("user_id", p.id).gte("created_at", since),
     db.from("rules").select("class_name,weekday,local_time,active,lapsed").eq("user_id", p.id),
-    db.from("coach_notes").select("basis,generated_at").eq("user_id", p.id).maybeSingle(),
+    db.from("coach_notes").select("basis,generated_at,last_suggested_at").eq("user_id", p.id).maybeSingle(),
     db.from("coach_skips").select("kind,class_name,weekday,local_time").eq("user_id", p.id).order("created_at"),
+    db.rpc("class_history_for", { uid: p.id }),
+    db.from("badge_awards").select("title,detail,awarded_at").eq("user_id", p.id).eq("quiet", false)
+      .gte("awarded_at", new Date(ctx.now.getTime() - 3 * 86400e3).toISOString()),
   ]);
   // "Not for me": classes the member hid, by name or by day and time.
   const skips = (skipRows ?? []) as { kind: string; class_name: string | null; weekday: number | null; local_time: string | null }[];
@@ -609,41 +621,56 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
     .sort((a, b) => a.cls!.starts_at.localeCompare(b.cls!.starts_at));
   const past = all.filter((r) => r.cls!.starts_at <= nowIso && ["booked", "cancelled"].includes(r.status));
 
-  // Only write new notes when something they'd care about changed (or it's a new day).
+  // Streak and badges, by the app's own rules.
+  const { streak, badges } = computeBadges(history ?? [], { now: ctx.now, formats: BADGE_FORMATS }) as
+    { streak: { current: number; best: number; goal: number; thisWeek: number; plannedThisWeek: number; safe: boolean }; badges: BadgeFull[] };
+  const close = badges.filter((b) => b.progress && b.progress.need - b.progress.have <= Math.max(1, Math.ceil(b.progress.need * 0.3)))
+    .sort((a, b) => (a.progress!.need - a.progress!.have) - (b.progress!.need - b.progress!.have)).slice(0, 4);
+
+  // A suggestion is allowed about once a week.
+  const suggestOk = !prev?.last_suggested_at || ctx.now.getTime() - new Date(prev.last_suggested_at).getTime() > SUGGEST_EVERY_DAYS * 86400e3;
+
+  // A new line each day, and again when something they'd notice changes.
   const group = (s: string) => (s === "waitlisted" ? "w" : s === "class_removed" ? "x" : "b");
   const today = `${localParts(ctx.now).year}-${localParts(ctx.now).month}-${localParts(ctx.now).day}`;
-  const basis = await sha(JSON.stringify([today, upcoming.map((r) => [r.slot_id, group(r.status)]), rules ?? [], p.coach_goals ?? [], skips]));
+  const basis = await sha(JSON.stringify([2, today, upcoming.map((r) => [r.slot_id, group(r.status)]), rules ?? [], p.coach_goals ?? [], skips,
+    streak.current, streak.thisWeek, (recentAwards ?? []).length]));
   if (!opts.force && prev?.basis === basis) return "unchanged";
 
-  if (!upcoming.length && !past.length && !(rules ?? []).length && !(p.coach_goals ?? []).length) {
+  if (!upcoming.length && !past.length && !(rules ?? []).length && !(history ?? []).length) {
     const { error: e } = await db.from("coach_notes").upsert({ user_id: p.id, notes: [], basis, generated_at: nowIso, model: null });
     if (e) throw e;
     return "no data";
   }
 
   const first = (p.full_name ?? "").trim().split(/\s+/)[0] || "there";
-  const byClass = new Map<string, { attended: number; cancelled: number; byHand: number }>();
+  const byClass = new Map<string, { attended: number; cancelled: number }>();
   for (const r of past) {
     const c = r.cls!;
     const k = `${shortName(c.name)}, ${WEEKDAYS[c.weekday]} ${hhmmText(c.local_time)}, ${c.instructor || "no instructor"} (${FORMAT_NAMES[c.format ?? 0] ?? "other"})`;
-    const e = byClass.get(k) ?? { attended: 0, cancelled: 0, byHand: 0 };
+    const e = byClass.get(k) ?? { attended: 0, cancelled: 0 };
     if (r.status === "booked") e.attended++; else e.cancelled++;
-    if (!r.rule_id) e.byHand++;
     byClass.set(k, e);
   }
   const member = [
     `Member: ${first}`,
     `Now: ${coachWhen(nowIso)}`,
     `Goals they picked: ${(p.coach_goals ?? []).join(", ") || "not given"}`,
+    `Streak: ${streak.current} week${streak.current === 1 ? "" : "s"} in a row (best ever ${streak.best}). Goal is ${streak.goal} classes a week. This week so far: ${streak.thisWeek} done, ${streak.plannedThisWeek} more booked${streak.safe ? " (this week already counts)" : ""}.`,
+    `Total classes taken: ${(history ?? []).filter((h: { st: string; s: string }) => h.st === "booked" && new Date(h.s) <= ctx.now).length}`,
+    `Badges just earned: ${(recentAwards ?? []).map((a) => `${a.title} (${a.detail})`).join("; ") || "none in the last few days"}`,
+    `Badges they're close to: ${close.map((b) => `${b.name}: ${b.desc} (${b.progress!.text})`).join("; ") || "none right now"}`,
     `Weekly auto-books: ${(rules ?? []).map((r) => `${r.class_name}, ${WEEKDAYS[r.weekday]}s ${hhmmText(r.local_time)}${!r.active ? " (turned off)" : r.lapsed ? " (paused)" : ""}`).join("; ") || "none"}`,
     `Upcoming classes:\n${upcoming.map((r) => {
       const c = r.cls!;
       const st = r.status === "class_removed" ? "REMOVED from the schedule"
         : r.status === "waitlisted" ? "on the waitlist" : r.status === "booked" ? "booked" : "will be auto-booked when booking opens";
-      return `- #${c.slot_id} ${coachSpan(c)} ${shortName(c.name)} (${c.instructor || "no instructor"}): ${st}${r.stand_in_for ? `; listed in place of their weekly ${r.stand_in_for}` : ""}${r.rule_id ? "; weekly auto-book" : ""}`;
+      return `- #${c.slot_id} ${coachSpan(c)} ${shortName(c.name)} (${c.instructor || "no instructor"}): ${st}${r.stand_in_for ? `; listed in place of their weekly ${r.stand_in_for}` : ""}`;
     }).join("\n") || "none"}`,
-    `Not interested (never suggest these): ${skips.map((k) => k.kind === "class" ? `${k.class_name} (any time)` : `anything on ${WEEKDAYS[k.weekday!]}s at ${hhmmText(k.local_time!)}`).join("; ") || "nothing yet"}`,
-    `Past classes (last ~10 weeks):\n${[...byClass].map(([k, e]) => `- ${k}: attended ${e.attended}, cancelled ${e.cancelled}${e.byHand ? `, booked by hand ${e.byHand}` : ""}`).join("\n") || "none yet"}`,
+    `Past classes (last ~10 weeks):\n${[...byClass].map(([k, e]) => `- ${k}: attended ${e.attended}${e.cancelled ? `, cancelled ${e.cancelled}` : ""}`).join("\n") || "none yet"}`,
+    suggestOk
+      ? `A class suggestion is allowed today, if one clearly fits. Never suggest: ${skips.map((k) => k.kind === "class" ? `${k.class_name} (any time)` : `anything on ${WEEKDAYS[k.weekday!]}s at ${hhmmText(k.local_time!)}`).join("; ") || "(nothing hidden)"}`
+      : "No class suggestion today: suggestion must be null.",
   ].join("\n\n");
 
   const anthropic = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
@@ -655,22 +682,40 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
     system: [{ type: "text", text: COACH_SYSTEM }, { type: "text", text: ctx.scheduleText, cache_control: { type: "ephemeral" } }],
     messages: [{ role: "user", content: member }],
   });
-  if (res.stop_reason !== "end_turn" || !res.parsed_output) {
-    console.error("coach: no notes", p.id, res.stop_reason);
+  const o = res.parsed_output;
+  if (res.stop_reason !== "end_turn" || !o || !clip(o.line, 160)) {
+    console.error("coach: no line", p.id, res.stop_reason);
     return "skipped";
   }
-  const notes: CoachNote[] = (res.parsed_output.notes ?? []).slice(0, 3)
-    .filter((n) => COACH_KINDS.includes(n.kind as typeof COACH_KINDS[number]) && typeof n.text === "string" && n.text.trim())
-    .map((n) => ({ kind: n.kind, text: n.text.trim().slice(0, 300), slot_id: n.slot_id != null && ctx.byId.has(n.slot_id) ? n.slot_id : null }))
-    // Never show a suggestion for a class they hid, even if the model ignored the list.
-    .filter((n) => !(["suggestion", "balance"].includes(n.kind) && n.slot_id != null && skipped(ctx.byId.get(n.slot_id)!)));
+  const slot = (n: unknown) => (typeof n === "number" && ctx.byId.has(n) ? n : null);
+  const out: CoachLine = {
+    line: clip(o.line, 160)!, more: clip(o.more, 240),
+    heads_up: clip(o.heads_up, 240), heads_up_slot: slot(o.heads_up_slot),
+    suggestion: null, suggestion_slot: null,
+  };
+  // Suggestions only when allowed, only for a real class, and never one they hid.
+  const sid = slot(o.suggestion_slot);
+  if (suggestOk && clip(o.suggestion, 240) && sid != null && !skipped(ctx.byId.get(sid)!)) {
+    out.suggestion = clip(o.suggestion, 240); out.suggestion_slot = sid;
+  }
   const { error: saveErr } = await db.from("coach_notes").upsert({
-    user_id: p.id, notes, basis, generated_at: nowIso, model: COACH_MODEL,
+    user_id: p.id, notes: [out], basis, generated_at: nowIso, model: COACH_MODEL,
+    last_suggested_at: out.suggestion ? nowIso : prev?.last_suggested_at ?? null,
     input_tokens: (res.usage.input_tokens ?? 0) + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0),
     output_tokens: res.usage.output_tokens,
   });
   if (saveErr) throw saveErr;
-  return `${notes.length} notes`;
+  return out.suggestion ? "line + suggestion" : out.heads_up ? "line + heads-up" : "line";
+}
+
+// Today's coach line for a member, if the coach is on and wrote one today.
+async function coachLineFor(userId: string): Promise<CoachLine | null> {
+  if (!(await coachOn())) return null;
+  const { data } = await db.from("coach_notes").select("notes,generated_at").eq("user_id", userId).maybeSingle();
+  const n = (data?.notes as CoachLine[] | null)?.[0];
+  if (!n?.line || !data?.generated_at) return null;
+  const day = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(iso));
+  return day(data.generated_at) === day(new Date().toISOString()) ? n : null;
 }
 
 async function coachOn() {

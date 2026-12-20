@@ -270,9 +270,8 @@ function createDemoBackend() {
     return out;
   }
 
-  // Pretend coach notes, built from the demo's own classes (the real ones come from Claude).
+  // A pretend coach line, built from the demo's own classes (the real ones come from Claude).
   function demoCoach() {
-    if (!data.profile.coach_goals && !data.requests.length) return null;
     const t0 = now().getTime();
     const wd = (c) => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][c.weekday];
     const tm = (c) => { const [h, m] = c.local_time.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
@@ -281,14 +280,14 @@ function createDemoBackend() {
       : k.weekday === c.weekday && k.local_time === c.local_time);
     const soon = data.classes.filter((c) => !c.removed_at && !mine.has(c.slot_id) && !hidden(c) && new Date(c.starts_at).getTime() > t0 + 86400e3
       && new Date(c.starts_at).getTime() < t0 + 5 * 86400e3 && (c.capacity ?? 0) - (c.booked ?? 0) > 5);
-    const stretch = soon.find((c) => c.format === 2);
     const strength = soon.find((c) => c.format === 4);
-    const notes = [];
-    if (strength) notes.push({ kind: "suggestion", slot_id: strength.slot_id,
-      text: `${strength.name} with ${strength.instructor || "the instructor"} on ${wd(strength)} at ${tm(strength)} still has room, and it fits around your other classes.` });
-    if (stretch) notes.push({ kind: "balance", slot_id: stretch.slot_id,
-      text: `Your week leans on cardio. ${stretch.name} on ${wd(stretch)} at ${tm(stretch)} would add an easy stretch day.` });
-    notes.push({ kind: "automate", slot_id: null, text: "You've booked the same class by hand a few weeks running. Choose Every week on it and ClassClaim will grab it for you." });
+    const notes = [{
+      line: "Five weeks in a row now, and this week is already on track.",
+      more: "Two more classes gets you the Strength Week badge.",
+      heads_up: null, heads_up_slot: null,
+      suggestion: strength ? `${strength.name} with ${strength.instructor || "the instructor"} on ${wd(strength)} at ${tm(strength)} would count toward it.` : null,
+      suggestion_slot: strength?.slot_id ?? null,
+    }];
     return { notes, generated_at: `demo-${new Date(t0).toDateString()}-${(data.coachSkips ?? []).length}` };
   }
 
