@@ -556,11 +556,13 @@ const COACH_SCHEMA = {
 
 type CoachNote = { kind: string; text: string; slot_id: number | null };
 type CoachClass = { slot_id: number; name: string; instructor: string | null; format: number | null; capacity: number | null; booked: number | null;
-  waitlist: number | null; starts_at: string; opens_at: string; weekday: number; local_time: string; removed_at: string | null };
+  waitlist: number | null; starts_at: string; ends_at: string; opens_at: string; weekday: number; local_time: string; removed_at: string | null };
 type CoachReq = { user_id: string; slot_id: number; status: string; rule_id: string | null; stand_in_for: string | null; cls: CoachClass | null };
 
 const coachWhen = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const shortName = (s: string) => (s.length > 60 ? s.slice(0, 57) + "..." : s);
+// "Sun, Dec 20, 9:30 AM-10:45 AM": with the end time, so the coach can tell when classes overlap.
+const coachSpan = (c: { starts_at: string; ends_at: string }) => `${coachWhen(c.starts_at)}-${timeOnly(c.ends_at)}`;
 
 async function sha(s: string) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
@@ -571,7 +573,7 @@ async function sha(s: string) {
 async function coachContext() {
   const now = new Date();
   const { data: sched, error } = await db.from("classes")
-    .select("slot_id,name,instructor,format,capacity,booked,waitlist,starts_at,opens_at,weekday,local_time,removed_at")
+    .select("slot_id,name,instructor,format,capacity,booked,waitlist,starts_at,ends_at,opens_at,weekday,local_time,removed_at")
     .is("removed_at", null).gt("starts_at", now.toISOString())
     .lt("starts_at", new Date(now.getTime() + 6 * 86400e3).toISOString()).order("starts_at").limit(400);
   if (error) throw error;
@@ -580,7 +582,7 @@ async function coachContext() {
     const open = new Date(c.opens_at) <= now;
     const room = !open ? `opens ${coachWhen(c.opens_at)}`
       : (c.booked ?? 0) >= (c.capacity ?? 0) ? `full${c.waitlist ? `, ${c.waitlist} waiting` : ""}` : `${(c.capacity ?? 0) - (c.booked ?? 0)} spots left`;
-    return `#${c.slot_id} ${coachWhen(c.starts_at)} | ${shortName(c.name)} | ${c.instructor || "no instructor listed"} | ${FORMAT_NAMES[c.format ?? 0] ?? "other"} | ${room}`;
+    return `#${c.slot_id} ${coachSpan(c)} | ${shortName(c.name)} | ${c.instructor || "no instructor listed"} | ${FORMAT_NAMES[c.format ?? 0] ?? "other"} | ${room}`;
   });
   const scheduleText = `Schedule (next 6 days):\n${lines.join("\n")}`;
   return { now, schedule, scheduleText, ids: new Set(schedule.map((c) => c.slot_id)) };
@@ -590,7 +592,7 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
   opts: { force?: boolean } = {}) {
   const since = new Date(ctx.now.getTime() - 75 * 86400e3).toISOString();
   const [{ data: reqs }, { data: rules }, { data: prev }] = await Promise.all([
-    db.from("requests").select("user_id,slot_id,status,rule_id,stand_in_for,cls:classes(slot_id,name,instructor,format,capacity,booked,waitlist,starts_at,opens_at,weekday,local_time,removed_at)")
+    db.from("requests").select("user_id,slot_id,status,rule_id,stand_in_for,cls:classes(slot_id,name,instructor,format,capacity,booked,waitlist,starts_at,ends_at,opens_at,weekday,local_time,removed_at)")
       .eq("user_id", p.id).gte("created_at", since),
     db.from("rules").select("class_name,weekday,local_time,active,lapsed").eq("user_id", p.id),
     db.from("coach_notes").select("basis,generated_at").eq("user_id", p.id).maybeSingle(),
@@ -608,7 +610,8 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
   if (!opts.force && prev?.basis === basis) return "unchanged";
 
   if (!upcoming.length && !past.length && !(rules ?? []).length && !(p.coach_goals ?? []).length) {
-    await db.from("coach_notes").upsert({ user_id: p.id, notes: [], basis, generated_at: nowIso, model: null });
+    const { error: e } = await db.from("coach_notes").upsert({ user_id: p.id, notes: [], basis, generated_at: nowIso, model: null });
+    if (e) throw e;
     return "no data";
   }
 
@@ -631,7 +634,7 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
       const c = r.cls!;
       const st = r.status === "class_removed" ? "REMOVED from the schedule"
         : r.status === "waitlisted" ? "on the waitlist" : r.status === "booked" ? "booked" : "will be auto-booked when booking opens";
-      return `- #${c.slot_id} ${coachWhen(c.starts_at)} ${shortName(c.name)} (${c.instructor || "no instructor"}): ${st}${r.stand_in_for ? `; listed in place of their weekly ${r.stand_in_for}` : ""}${r.rule_id ? "; weekly auto-book" : ""}`;
+      return `- #${c.slot_id} ${coachSpan(c)} ${shortName(c.name)} (${c.instructor || "no instructor"}): ${st}${r.stand_in_for ? `; listed in place of their weekly ${r.stand_in_for}` : ""}${r.rule_id ? "; weekly auto-book" : ""}`;
     }).join("\n") || "none"}`,
     `Past classes (last ~10 weeks):\n${[...byClass].map(([k, e]) => `- ${k}: attended ${e.attended}, cancelled ${e.cancelled}${e.byHand ? `, booked by hand ${e.byHand}` : ""}`).join("\n") || "none yet"}`,
   ].join("\n\n");
@@ -652,11 +655,12 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
   const notes: CoachNote[] = (res.parsed_output.notes ?? []).slice(0, 3)
     .filter((n) => COACH_KINDS.includes(n.kind as typeof COACH_KINDS[number]) && typeof n.text === "string" && n.text.trim())
     .map((n) => ({ kind: n.kind, text: n.text.trim().slice(0, 300), slot_id: n.slot_id != null && ctx.ids.has(n.slot_id) ? n.slot_id : null }));
-  await db.from("coach_notes").upsert({
+  const { error: saveErr } = await db.from("coach_notes").upsert({
     user_id: p.id, notes, basis, generated_at: nowIso, model: COACH_MODEL,
     input_tokens: (res.usage.input_tokens ?? 0) + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0),
     output_tokens: res.usage.output_tokens,
   });
+  if (saveErr) throw saveErr;
   return `${notes.length} notes`;
 }
 

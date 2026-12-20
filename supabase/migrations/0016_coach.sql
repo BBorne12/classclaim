@@ -14,6 +14,7 @@ create table if not exists public.coach_notes (
 alter table public.coach_notes enable row level security;
 revoke all on public.coach_notes from anon, authenticated;
 grant select on public.coach_notes to authenticated;
+grant all on public.coach_notes to service_role;
 drop policy if exists "read own coach notes" on public.coach_notes;
 create policy "read own coach notes" on public.coach_notes for select to authenticated
   using (user_id = auth.uid());
