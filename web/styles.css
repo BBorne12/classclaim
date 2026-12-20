@@ -823,3 +823,4 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .plan-card .day-group:last-child { margin-bottom: 0; }
 .plan-card .rule { margin-bottom: 8px; }
 .plan-card .sub-head.mt { margin-top: 18px; }
+.plan-tiles { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
