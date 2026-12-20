@@ -122,6 +122,7 @@ export async function createBackend(cfg) {
     emailApply: (token) => call("email_apply", { token }),
     setBookingPaused: (value) => q(sb.from("app_settings").update({ booking_paused: value, updated_at: new Date().toISOString() }).eq("id", 1)),
     adminStats: () => q(sb.rpc("admin_stats")),
+    coachAdmin: () => call("coach_admin"),
     adminInsights: () => q(sb.rpc("admin_insights")),
     adminLimits: () => q(sb.rpc("admin_limits")),
     setClassLimit: (name, weekday, time, on) => q(sb.rpc("set_class_limit", { p_name: name, p_weekday: weekday, p_time: time, p_on: on })),
@@ -504,6 +505,14 @@ function createDemoBackend() {
     async leaveLimitLine(x) {
       data.limitWaits = data.limitWaits.filter((w) => keyOf(w.class_name, w.weekday, w.local_time) !== keyOf(x.class_name, x.weekday, x.local_time));
       save();
+    },
+    async coachAdmin() {
+      const at = now().toISOString();
+      return { month: { runs: 214, cost: 0.31 }, members: [
+        { name: "Dana Example", generated_at: at, line: "Five weeks in a row now, and this week is already on track.", more: "Two more classes gets you the Strength Week badge.", heads_up: null, suggestion: null },
+        { name: "Sam Sample", generated_at: at, line: "Three Tuesday cycle classes in a row is becoming a habit.", more: null, heads_up: "Thursday's Sweat and Stretch was removed from the schedule.", suggestion: null },
+        { name: "Pat Placeholder", generated_at: at, line: "Your mornings have been steady this month.", more: null, heads_up: null, suggestion: "Barre Flow on Monday at 7:30 AM fits right after your usual class." },
+      ] };
     },
     async adminStats() {
       return { members: 14, members_30: 5, weekly: 31, weekly_people: 11, booked_30: 112, booked_all: 260,

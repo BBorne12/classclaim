@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220b";
-import { computeBadges } from "./badges.js?v=20261220b";
+import { createBackend } from "./backend.js?v=20261220c";
+import { computeBadges } from "./badges.js?v=20261220c";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -1354,6 +1354,30 @@ function LimitsAdmin({ backend, run, busy }) {
     </ul>`;
 }
 
+// Admin: what the coach told each member today, and about what it costs this month.
+function AdminCoach({ backend }) {
+  const [c, setC] = useState(null);
+  const [err, setErr] = useState(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => { backend.coachAdmin().then(setC).catch((e) => setErr(e.message)); }, []);
+  if (err) return html`<p class="fine">Couldn't load the coach: ${err}</p>`;
+  if (!c) return null;
+  const withLine = c.members.filter((m) => m.line);
+  const shown = open ? withLine : withLine.slice(0, 4);
+  return html`
+    <h2 class="mt">Coach today</h2>
+    <p class="lede">About ${"$" + c.month.cost.toFixed(2)} so far this month (${c.month.runs} line${c.month.runs === 1 ? "" : "s"} written).</p>
+    <ul class="list coach-admin">
+      ${shown.map((m) => html`<li key=${m.name}><div class="list-main">
+        <b>${m.name}</b>
+        <span class="coach-admin-line">${m.line}${m.more ? " " + m.more : ""}</span>
+        ${m.heads_up && html`<span class="fine">Heads-up: ${m.heads_up}</span>`}
+        ${m.suggestion && html`<span class="fine">Suggestion: ${m.suggestion}</span>`}
+        <span class="fine">Written ${ago(m.generated_at)}</span></div></li>`)}
+    </ul>
+    ${withLine.length > 4 && html`<button class="coach-link" onClick=${() => setOpen(!open)}>${open ? "Show fewer" : `Show all ${withLine.length}`}</button>`}`;
+}
+
 function AdminSettings({ backend, settings, run, busy }) {
   const live = backend.mode !== "demo";
   return html`
@@ -1432,6 +1456,7 @@ function RequestsView({ backend, toast, onChange, settings, run, busy }) {
     <section class="admin">
       <div class="plan-col">
         <${AdminSettings} backend=${backend} settings=${settings} run=${run} busy=${busy} />
+        ${settings?.coach_enabled !== false && html`<${AdminCoach} backend=${backend} />`}
         <h2 class="mt">Waiting for approval</h2>
         <p class="lede">These people entered their email and were found on the Monon class site. Approving emails them a sign-in link.</p>
         ${pending.length === 0 && html`<div class="empty">No one is waiting right now.</div>`}

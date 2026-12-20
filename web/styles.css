@@ -637,3 +637,4 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .coach-skips li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 0.875rem; }
 .coach-settings .coach-sub + .coach-skips, .coach-chips + .coach-sub { margin-top: 14px; }
 .coach-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.coach-admin .coach-admin-line { color: var(--text); font-size: 0.9375rem; line-height: 1.45; }

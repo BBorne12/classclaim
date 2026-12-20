@@ -442,7 +442,10 @@ async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string
   const { data: newBadges } = morning ? { data: [] } : await db.from("badge_awards").select("badge,level,title,detail")
     .eq("user_id", p.id).eq("quiet", false).is("emailed_at", null).gte("awarded_at", new Date(Date.now() - 7 * 86400e3).toISOString());
   const badgeLines = (newBadges ?? []).filter((a) => !(newBadges ?? []).some((o) => o.badge === a.badge && o.level > a.level));
-  if (!opts.always && !classes?.length && !changes?.length && !badgeLines.length) return false;
+  // Sunday mornings also look back on last week, even with no classes today.
+  const wk = morning && new Date(tomorrow + "T12:00:00Z").getUTCDay() === 0 ? await weekRecap(p.id, new Date()).catch(() => null) : null;
+  const recap = wk && wk.count > 0 ? wk : null;
+  if (!opts.always && !classes?.length && !changes?.length && !badgeLines.length && !recap) return false;
 
   const statusOf = new Map((reqs ?? []).map((r) => [r.slot_id, r.status]));
   const standInFor = new Map((reqs ?? []).filter((r) => r.stand_in_for).map((r) => [r.slot_id, r.stand_in_for as string]));
@@ -474,6 +477,9 @@ async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string
       ${cl.heads_up ? `<div style="font-size:14px;color:#a86500;line-height:1.5;margin-top:6px">${esc(cl.heads_up)}</div>` : ""}
       ${cl.suggestion ? `<div style="font-size:14px;color:#4a4f59;line-height:1.5;margin-top:6px">${esc(cl.suggestion)} <a href="${APP_URL}#/plan" style="color:#3b5bdb;font-weight:600;text-decoration:none">See it</a></div>` : ""}
     </div>` : "";
+  const recapBits = recap ? [`${recap.count} class${recap.count === 1 ? "" : "es"}`, `${recap.streak}-week streak`,
+    ...(recap.badges.length ? [`${recap.badges.length === 1 ? "new badge" : "new badges"}: ${recap.badges.join(", ")}`] : [])] : [];
+  const recapHtml = recap ? `<p style="margin:0 0 16px;font-size:14px;color:#4a4f59"><b style="color:#16181d">Last week</b> (${esc(recap.label)}): ${esc(recapBits.join(" · "))}</p>` : "";
   const coachText = cl ? [cl.line, cl.more, cl.heads_up, cl.suggestion].filter(Boolean).join(" ") + "\n\n" : "";
   const html = `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;padding:8px 4px;color:#16181d">
     <table role="presentation" style="border-collapse:collapse;margin:0 0 14px"><tr>
@@ -481,17 +487,19 @@ async function digestFor(p: Profile & { daily_email: boolean }, tomorrow: string
       <td style="vertical-align:middle;font-size:18px;font-weight:700;color:#16181d">ClassClaim</td></tr></table>
     <p style="font-size:15px">${first ? `Hi ${esc(first)},` : "Hi,"} here's what you have ${when}, <b>${esc(day)}</b>.</p>
     ${coachHtml}
+    ${recapHtml}
     ${rows.length ? `<table style="width:100%;border-collapse:collapse">${rows.join("")}</table>` : `<p style="color:#4a4f59">Nothing on your schedule for ${when}.</p>`}
     ${changeText.length ? `<p style="margin-top:18px;font-weight:700">Changes to your classes</p><ul style="color:#4a4f59;padding-left:18px">${changeText.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
     ${badgeLines.length ? `<p style="margin-top:18px;font-weight:700">New badge${badgeLines.length === 1 ? "" : "s"}</p><ul style="color:#4a4f59;padding-left:18px">${badgeLines.map((a) => `<li><b style="color:#16181d">${esc(a.title)}</b>: ${esc(a.detail)}</li>`).join("")}</ul><p style="margin:6px 0 0"><a href="${APP_URL}#/badges" style="color:#3b5bdb;font-weight:600;text-decoration:none">See your badges</a></p>` : ""}
     <p style="margin-top:22px"><a href="${APP_URL}" style="color:#3b5bdb;font-weight:600;text-decoration:none">Open ClassClaim</a></p>
-    <p style="color:#8b909b;font-size:12px;margin-top:26px">${morning ? "You get this each morning you have classes that day." : "You get this each evening you have classes the next day."} <a href="${stop}" style="color:#8b909b">Stop these emails</a></p></div>`;
-  const text = `${coachText}Here's what you have ${when}, ${day}.\n\n${lines.join("\n\n") || `Nothing on your schedule for ${when}.`}` +
+    <p style="color:#8b909b;font-size:12px;margin-top:26px">${morning ? `You get this each morning you have classes that day${recap ? ", and on Sundays with a look back at your week" : ""}.` : "You get this each evening you have classes the next day."} <a href="${stop}" style="color:#8b909b">Stop these emails</a></p></div>`;
+  const text = `${coachText}${recap ? `Last week (${recap.label}): ${recapBits.join(", ")}\n\n` : ""}Here's what you have ${when}, ${day}.\n\n${lines.join("\n\n") || `Nothing on your schedule for ${when}.`}` +
     `${changeText.length ? `\n\nChanges:\n- ${changeText.join("\n- ")}` : ""}` +
     `${badgeLines.length ? `\n\nNew badges:\n- ${badgeLines.map((a) => `${a.title}: ${a.detail}`).join("\n- ")}\nSee your badges: ${APP_URL}#/badges` : ""}` +
     `\n\nOpen ClassClaim: ${APP_URL}\nStop these emails: ${stop}`;
   const count = classes?.length ?? 0;
   await sendEmail(p.email, count ? `${morning ? "Today" : "Tomorrow"}: ${count} class${count === 1 ? "" : "es"}`
+    : recap ? "Your week at the Monon Center"
     : badgeLines.length ? `New badge${badgeLines.length === 1 ? "" : "s"}: ${badgeLines.map((a) => a.title).join(", ")}` : "Your ClassClaim summary", html, text, stop);
   if (newBadges?.length) {
     await db.from("badge_awards").update({ emailed_at: new Date().toISOString() }).eq("user_id", p.id).is("emailed_at", null);
@@ -534,6 +542,8 @@ The line should make the app feel like it knows them: notice what they've been d
 
 Write it like a friendly front-desk regular who knows them, not a fitness app. Warm, plain, specific to them. No emoji, no exclamation marks, no hype words ("crush", "beast", "smash"), no guilt. "line" is one sentence under 90 characters. "more" is an optional second sentence under 150 characters that adds a specific detail; use null if the line says enough.
 
+On Sundays you're given a recap of their last week (Sunday to Saturday). That day, the line looks back on it (what they did, the streak, any badge), and "more" can look ahead to the new week.
+
 Two optional extras, both usually null:
 - heads_up: only for something they need to know about a class they're booked or auto-booked for: it was removed from the schedule (point to the closest alternative with room), or it's a substitute or renamed class. One sentence. Set heads_up_slot to the #number of the class it's about, or null.
 - suggestion: only when you're told a suggestion is allowed, and only if one class in the schedule clearly fits them (same instructor or type as what they like, a time they're free, or it would help a badge or streak they're close to). One sentence with the reason. Set suggestion_slot to its #number. Most days, leave it null.
@@ -544,6 +554,8 @@ Rules:
 - Be fair to other members: suggest only classes with open spots, never a full class or its waitlist.
 - No medical, injury, diet, weight or body comments.
 - Use their first name at most once, and not every day.
+- Don't repeat yourself: you're shown your last few lines to them. Pick a different angle and different opening words.
+- Only say "welcome" if you're told they're new.
 - Badge names are in title case in the app; use them as given.`;
 
 const COACH_SCHEMA = {
@@ -597,14 +609,46 @@ async function coachContext() {
   return { now, schedule, scheduleText, byId: new Map(schedule.map((c) => [c.slot_id, c])) };
 }
 
-async function coachFor(p: { id: string; full_name: string | null; coach_goals: string[] | null }, ctx: Awaited<ReturnType<typeof coachContext>>,
+const NEW_MEMBER_DAYS = 7;
+const LINE_MAX = 100, MORE_MAX = 170;
+const isSunday = (d: Date) => new Date(`${localDayOf(d)}T12:00:00Z`).getUTCDay() === 0;
+const localDayOf = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(d);
+const shiftDay = (ymd: string, n: number) => { const t = new Date(`${ymd}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+
+// What's wrong with a coach line, in words the model can act on. Empty when it's fine.
+function coachProblems(o: CoachLine, isNew: boolean) {
+  const out: string[] = [];
+  if (o.line.length > LINE_MAX) out.push(`"line" is ${o.line.length} characters; keep it under 90.`);
+  if (o.more && o.more.length > MORE_MAX) out.push(`"more" is ${o.more.length} characters; keep it under 150.`);
+  if (!isNew && /\bwelcome\b/i.test(`${o.line} ${o.more ?? ""}`)) out.push("They aren't new, so don't welcome them.");
+  if (/!/.test(`${o.line} ${o.more ?? ""}`)) out.push("No exclamation marks.");
+  return out;
+}
+
+// Last week (Sunday to Saturday) for one member: used by the Sunday coach line and the Sunday morning email.
+type Recap = { label: string; count: number; names: string[]; streak: number; badges: string[] };
+async function weekRecap(userId: string, now: Date, history?: unknown[]): Promise<Recap | null> {
+  const hist = (history ?? (await db.rpc("class_history_for", { uid: userId })).data ?? []) as { st: string; s: string; d: string; n: string }[];
+  const today = localDayOf(now);
+  const from = shiftDay(today, -7);
+  const done = hist.filter((h) => h.st === "booked" && h.d >= from && h.d < today && new Date(h.s) <= now);
+  const { streak } = computeBadges(hist, { now, formats: BADGE_FORMATS }) as { streak: { current: number } };
+  const { data: awards } = await db.from("badge_awards").select("badge,level,title").eq("user_id", userId).eq("quiet", false)
+    .gte("awarded_at", `${from}T00:00:00Z`);
+  const top = (awards ?? []).filter((a) => !(awards ?? []).some((b) => b.badge === a.badge && b.level > a.level));
+  const names = [...new Set(done.map((h) => h.n.trim()))].slice(0, 4);
+  const fmt = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+  return { label: `${fmt(from)} to ${fmt(shiftDay(today, -1))}`, count: done.length, names, streak: streak.current, badges: top.map((a) => a.title) };
+}
+
+async function coachFor(p: { id: string; full_name: string | null; coach_goals: string[] | null; created_at: string | null }, ctx: Awaited<ReturnType<typeof coachContext>>,
   opts: { force?: boolean } = {}) {
   const since = new Date(ctx.now.getTime() - 75 * 86400e3).toISOString();
   const [{ data: reqs }, { data: rules }, { data: prev }, { data: skipRows }, { data: history }, { data: recentAwards }] = await Promise.all([
     db.from("requests").select("user_id,slot_id,status,rule_id,stand_in_for,cls:classes(slot_id,name,instructor,format,capacity,booked,waitlist,starts_at,ends_at,opens_at,weekday,local_time,removed_at)")
       .eq("user_id", p.id).gte("created_at", since),
     db.from("rules").select("class_name,weekday,local_time,active,lapsed").eq("user_id", p.id),
-    db.from("coach_notes").select("basis,generated_at,last_suggested_at").eq("user_id", p.id).maybeSingle(),
+    db.from("coach_notes").select("basis,generated_at,last_suggested_at,recent_lines").eq("user_id", p.id).maybeSingle(),
     db.from("coach_skips").select("kind,class_name,weekday,local_time").eq("user_id", p.id).order("created_at"),
     db.rpc("class_history_for", { uid: p.id }),
     db.from("badge_awards").select("title,detail,awarded_at").eq("user_id", p.id).eq("quiet", false)
@@ -629,6 +673,9 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
 
   // A suggestion is allowed about once a week.
   const suggestOk = !prev?.last_suggested_at || ctx.now.getTime() - new Date(prev.last_suggested_at).getTime() > SUGGEST_EVERY_DAYS * 86400e3;
+  const isNew = !!p.created_at && ctx.now.getTime() - new Date(p.created_at).getTime() < NEW_MEMBER_DAYS * 86400e3;
+  const recent = ((prev?.recent_lines ?? []) as string[]).slice(0, 5);
+  const recap = isSunday(ctx.now) ? await weekRecap(p.id, ctx.now, history ?? []) : null;
 
   // A new line each day, and again when something they'd notice changes.
   const group = (s: string) => (s === "waitlisted" ? "w" : s === "class_removed" ? "x" : "b");
@@ -653,8 +700,10 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
     byClass.set(k, e);
   }
   const member = [
-    `Member: ${first}`,
+    `Member: ${first}${isNew ? " (new to ClassClaim this week)" : ""}`,
     `Now: ${coachWhen(nowIso)}`,
+    `Your last lines to them, newest first (don't repeat these angles or openings):\n${recent.map((l) => `- ${l}`).join("\n") || "- none yet"}`,
+    ...(recap ? [`It's Sunday. Last week (${recap.label}): ${recap.count} class${recap.count === 1 ? "" : "es"}${recap.names.length ? ` (${recap.names.join(", ")})` : ""}; streak now ${recap.streak} week${recap.streak === 1 ? "" : "s"}; badges earned: ${recap.badges.join(", ") || "none"}.`] : []),
     `Goals they picked: ${(p.coach_goals ?? []).join(", ") || "not given"}`,
     `Streak: ${streak.current} week${streak.current === 1 ? "" : "s"} in a row (best ever ${streak.best}). Goal is ${streak.goal} classes a week. This week so far: ${streak.thisWeek} done, ${streak.plannedThisWeek} more booked${streak.safe ? " (this week already counts)" : ""}.`,
     `Total classes taken: ${(history ?? []).filter((h: { st: string; s: string }) => h.st === "booked" && new Date(h.s) <= ctx.now).length}`,
@@ -674,18 +723,40 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
   ].join("\n\n");
 
   const anthropic = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
-  const res = await anthropic.messages.parse({
-    model: COACH_MODEL,
-    max_tokens: 4000,
-    output_config: { effort: "low", format: jsonSchemaOutputFormat(COACH_SCHEMA) },
-    // The instructions and schedule are the same for everyone in a run, so they're cached.
-    system: [{ type: "text", text: COACH_SYSTEM }, { type: "text", text: ctx.scheduleText, cache_control: { type: "ephemeral" } }],
-    messages: [{ role: "user", content: member }],
-  });
-  const o = res.parsed_output;
-  if (res.stop_reason !== "end_turn" || !o || !clip(o.line, 160)) {
-    console.error("coach: no line", p.id, res.stop_reason);
+  const messages: { role: "user" | "assistant"; content: string }[] = [{ role: "user", content: member }];
+  const usage = { input: 0, cached: 0, output: 0 };
+  let o: CoachLine | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await anthropic.messages.parse({
+      model: COACH_MODEL,
+      max_tokens: 4000,
+      output_config: { effort: "low", format: jsonSchemaOutputFormat(COACH_SCHEMA) },
+      // The instructions and schedule are the same for everyone in a run, so they're cached.
+      system: [{ type: "text", text: COACH_SYSTEM }, { type: "text", text: ctx.scheduleText, cache_control: { type: "ephemeral" } }],
+      messages,
+    });
+    usage.input += (res.usage.input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
+    usage.cached += res.usage.cache_read_input_tokens ?? 0;
+    usage.output += res.usage.output_tokens ?? 0;
+    if (res.stop_reason !== "end_turn" || !res.parsed_output || !clip(res.parsed_output.line, 300)) break;
+    o = res.parsed_output as CoachLine;
+    // House rules, checked in code; one chance to fix them.
+    const problems = coachProblems(o, isNew);
+    if (!problems.length) break;
+    if (attempt === 0) {
+      messages.push({ role: "assistant", content: JSON.stringify(o) }, { role: "user", content: `Please rewrite it: ${problems.join(" ")}` });
+    }
+  }
+  await db.from("coach_runs").insert({ user_id: p.id, model: COACH_MODEL, input_tokens: usage.input, cache_read_tokens: usage.cached, output_tokens: usage.output })
+    .then(({ error }) => { if (error) console.error("coach run log failed", error); });
+  if (!o) {
+    console.error("coach: no line", p.id);
     return "skipped";
+  }
+  // If it's still not right after a retry, tidy what we can.
+  if (!isNew) {
+    o.line = o.line.replace(/^\s*welcome( back)?,?\s+[^.,!]*[.,!]\s*/i, "");
+    o.line = o.line.charAt(0).toUpperCase() + o.line.slice(1);
   }
   const slot = (n: unknown) => (typeof n === "number" && ctx.byId.has(n) ? n : null);
   const out: CoachLine = {
@@ -701,8 +772,8 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
   const { error: saveErr } = await db.from("coach_notes").upsert({
     user_id: p.id, notes: [out], basis, generated_at: nowIso, model: COACH_MODEL,
     last_suggested_at: out.suggestion ? nowIso : prev?.last_suggested_at ?? null,
-    input_tokens: (res.usage.input_tokens ?? 0) + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0),
-    output_tokens: res.usage.output_tokens,
+    recent_lines: [out.line, ...recent].slice(0, 5),
+    input_tokens: usage.input + usage.cached, output_tokens: usage.output,
   });
   if (saveErr) throw saveErr;
   return out.suggestion ? "line + suggestion" : out.heads_up ? "line + heads-up" : "line";
@@ -718,6 +789,25 @@ async function coachLineFor(userId: string): Promise<CoachLine | null> {
   return day(data.generated_at) === day(new Date().toISOString()) ? n : null;
 }
 
+// Admin: today's line for every member, and roughly what the coach has cost this month.
+async function coachAdmin(me: { is_admin?: boolean }) {
+  if (!me.is_admin) throw new HttpError(403, "Only the admin can see this.");
+  const { data: rows, error } = await db.from("coach_notes").select("notes,generated_at,model,profiles(full_name)").order("generated_at", { ascending: false });
+  if (error) throw error;
+  const month = `${localDayOf(new Date()).slice(0, 7)}-01T00:00:00Z`;
+  const { data: runs } = await db.from("coach_runs").select("input_tokens,cache_read_tokens,output_tokens").gte("at", month);
+  const sum = (k: "input_tokens" | "cache_read_tokens" | "output_tokens") => (runs ?? []).reduce((a, r) => a + (r[k] ?? 0), 0);
+  // Haiku 5.5: $0.10 per million input tokens, $0.01 cached, $0.50 output.
+  const cost = (sum("input_tokens") * 0.10 + sum("cache_read_tokens") * 0.01 + sum("output_tokens") * 0.50) / 1e6;
+  return {
+    month: { runs: runs?.length ?? 0, cost: Math.round(cost * 100) / 100 },
+    members: (rows ?? []).map((r) => ({
+      name: (r.profiles as { full_name?: string } | null)?.full_name ?? "Member",
+      generated_at: r.generated_at, ...(((r.notes as CoachLine[] | null) ?? [])[0] ?? {}),
+    })),
+  };
+}
+
 async function coachOn() {
   if (!ANTHROPIC_API_KEY) return false;
   const { data } = await db.from("app_settings").select("coach_enabled").eq("id", 1).maybeSingle();
@@ -726,7 +816,7 @@ async function coachOn() {
 
 async function coach() {
   if (!(await coachOn())) return { skipped: "coach is off or ANTHROPIC_API_KEY is not set" };
-  const { data: people } = await db.from("profiles").select("id,full_name,coach_goals").not("linked_at", "is", null);
+  const { data: people } = await db.from("profiles").select("id,full_name,coach_goals,created_at").not("linked_at", "is", null);
   const ctx = await coachContext();
   const out: Record<string, number> = {};
   const list = people ?? [];
@@ -740,7 +830,7 @@ async function coach() {
 
 async function coachMe(me: { id: string }) {
   if (!(await coachOn())) throw new HttpError(503, "The coach is turned off right now.");
-  const { data: p } = await db.from("profiles").select("id,full_name,coach_goals").eq("id", me.id).single();
+  const { data: p } = await db.from("profiles").select("id,full_name,coach_goals,created_at").eq("id", me.id).single();
   const { data: prev } = await db.from("coach_notes").select("generated_at").eq("user_id", me.id).maybeSingle();
   const force = !prev || Date.now() - new Date(prev.generated_at).getTime() > 60e3; // at most once a minute
   return { result: await coachFor(p!, await coachContext(), { force }) };
@@ -1661,6 +1751,8 @@ Deno.serve(async (req) => {
       }
       case "coach_me":
         return json(await coachMe(me));
+      case "coach_admin":
+        return json(await coachAdmin(me as { is_admin?: boolean }));
       case "set_login":
         return json(await setMononLogin(me, body.username));
       case "decide":
