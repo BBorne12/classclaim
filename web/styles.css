@@ -571,6 +571,23 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .auth-learn { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); }
 .auth-learn h2 { font-size: 0.9375rem; margin: 0 0 8px; }
 .auth-learn .about-choice { padding: 11px 12px; }
+.guide-shots { display: flex; gap: 18px; justify-content: center; flex-wrap: wrap; margin: 18px 0 8px; }
+.shot { margin: 0; width: 200px; flex-shrink: 0; }
+.shot img { display: block; width: 100%; height: auto; border-radius: 16px; border: 1px solid var(--border); background: var(--surface-2); box-shadow: 0 6px 20px rgba(16, 24, 56, .10); }
+.shot img.dark { display: none; }
+:root[data-theme="dark"] .shot img.light { display: none; }
+:root[data-theme="dark"] .shot img.dark { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .shot img.light { display: none; }
+  :root:not([data-theme="light"]) .shot img.dark { display: block; }
+}
+.shot figcaption { margin-top: 7px; font-size: 0.75rem; color: var(--text-3); text-align: center; line-height: 1.35; }
+@media (max-width: 560px) {
+  /* A swipeable strip on phones */
+  .guide-shots { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scroll-snap-type: x mandatory; margin-left: -6px; margin-right: -6px; padding: 0 6px 6px; }
+  .guide-shots:has(.shot:only-child) { justify-content: center; }
+  .shot { width: 68%; scroll-snap-align: center; }
+}
 .auth-links { display: flex; justify-content: center; gap: 18px; flex-wrap: wrap; margin-top: 16px; }
 .auth-links a { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-weight: 600; font-size: 0.875rem; text-decoration: none; }
 .notice a { color: inherit; text-decoration: underline; }

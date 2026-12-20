@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220f";
-import { computeBadges } from "./badges.js?v=20261220f";
+import { createBackend } from "./backend.js?v=20261220g";
+import { computeBadges } from "./badges.js?v=20261220g";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -1712,6 +1712,13 @@ function AboutDialog({ onClose }) {
 
 const GUIDE_COLORS = { green: "#2f9e5b", red: "#e5484d", purple: "#8e4ec6", yellow: "#d4a72c", blue: "var(--accent)", teal: "#1f8a8a" };
 const gCard = (color, title, text) => html`<div class="guide-card" style=${{ "--gc": GUIDE_COLORS[color] }}><h3>${title}</h3><p>${text}</p></div>`;
+// Screenshots from the demo (web/guide/, made by "ClassClaim materials/source/shots.mjs"), light and dark.
+const SHOT_H = { schedule: 720, class: 844, weekly: 600, coach: 330, badges: 700, "admin-stats": 640, "admin-limits": 620, "admin-coach": 460, insights: 760 };
+const gShot = (id, caption) => html`<figure class="shot">
+  <img class="light" src=${"guide/" + id + "-light.webp"} alt=${caption} loading="lazy" width="390" height=${SHOT_H[id]} />
+  <img class="dark" src=${"guide/" + id + "-dark.webp"} alt=${caption} loading="lazy" width="390" height=${SHOT_H[id]} />
+  <figcaption>${caption}</figcaption></figure>`;
+const gShots = (...shots) => html`<div class="guide-shots">${shots}</div>`;
 const gWhen = (rows) => html`<dl class="guide-when">${rows.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`;
 
 function GuidePage({ which, signedIn }) {
@@ -1735,6 +1742,7 @@ function MemberGuide() {
     <p class="guide-lede">See every group fitness class and how full it is, get booked the second booking opens, and get reminded before you go. ClassClaim does the clicking for you.</p>
 
     <div class="guide-callout"><b>Set it once. Booked every week.</b> Pick your regular classes one time, and ClassClaim claims each one the moment booking opens, every week.</div>
+    ${gShots(gShot("schedule", "Every class and how full it is"), gShot("class", "Book now, or every week"), gShot("weekly", "Your weekly classes"))}
 
     <h2>Everything else it does</h2>
     <div class="guide-cards">
@@ -1762,6 +1770,7 @@ function MemberGuide() {
 
     <h2>Badges and your streak</h2>
     <p>Your streak counts weeks in a row with at least 2 classes (Sunday to Saturday). Badges celebrate milestones, variety and being a good sport, and nobody else sees them. One class short on a Saturday? A notification that morning points to a class with room.</p>
+    ${gShots(gShot("coach", "Your coach and streak, on My classes"), gShot("badges", "Badges"))}
 
     <h2>What you'll hear, and when</h2>
     ${gWhen([
@@ -1824,6 +1833,7 @@ function AdminGuide() {
       ${gCard("green", "Fair-use settings", "The weekly limit, the share of spots on popular classes, and which classes are limited, suggested by how fast they fill.")}
       ${gCard("red", "Controls and tests", "Pause all booking, switch the AI coach on or off, and send test emails and notifications.")}
     </div>
+    ${gShots(gShot("admin-stats", "Activity at a glance"), gShot("admin-limits", "Popular class limits"), gShot("admin-coach", "Coach today"))}
     <p class="guide-after"><b>Activity at a glance,</b> for the last 30 days and all time: members, weekly auto-books, classes booked, spots given back, classes skipped before booking, and weekly classes paused at check-in.</p>
 
     <h2>Class insights for the Monon Center</h2>
@@ -1833,6 +1843,7 @@ function AdminGuide() {
       ${gCard("red", "Demand", "The most in-demand classes (candidates for a bigger room or another session) and those with room to grow.")}
       ${gCard("green", "Patterns", "A day-and-time grid, fill by class type, how fast classes fill, and a spreadsheet export.")}
     </div>
+    ${gShots(gShot("insights", "Class insights"))}
 
     <h2>Reminders and notifications</h2>
     <p>Push notifications on phones, with email as a fallback.</p>
