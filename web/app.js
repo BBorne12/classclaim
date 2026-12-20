@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220k";
-import { computeBadges } from "./badges.js?v=20261220k";
+import { createBackend } from "./backend.js?v=20261220l";
+import { computeBadges } from "./badges.js?v=20261220l";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -783,10 +783,10 @@ function CoachLine({ data, onOpen, actions, busy }) {
   const hasPick = n.suggestion && n.suggestion_slot != null && data.classes.some((c) => c.slot_id === n.suggestion_slot);
   const extra = [n.heads_up && "heads-up", hasPick && "idea"].filter(Boolean);
   return html`
-    <button class="coach-tile" onClick=${() => setOpen(true)} aria-haspopup="dialog" aria-label=${"Your Coach: " + n.line.replace(/[.!?]?$/, ".") + " Open for more."}>
+    <button class="coach-tile" onClick=${() => setOpen(true)} aria-haspopup="dialog" aria-label=${"Your ClassClaim Coach: " + n.line.replace(/[.!?]?$/, ".") + " Open for more."}>
       <span class="coach-badge" aria-hidden="true"><${Icon} name="sparkle" size=${18} /></span>
       <span class="coach-tile-body">
-        <span class="coach-title">Your Coach</span>
+        <span class="coach-title">Your ClassClaim Coach</span>
         <span class="coach-hello">${n.line}</span>
         ${n.more && html`<span class="coach-peek">${n.more}</span>`}
         <span class="coach-tile-foot">
@@ -832,7 +832,7 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
       <button class="icon-btn dialog-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
       <div class="coach-head">
         <span class="coach-badge big" aria-hidden="true"><${Icon} name="sparkle" size=${22} /></span>
-        <div><h2 id="coach-title">Your Coach</h2><span class="coach-date">${today}</span></div>
+        <div><h2 id="coach-title">Your ClassClaim Coach</h2><span class="coach-date">${today}</span></div>
       </div>
       <p class="coach-big">${n.line}</p>
       ${n.more && html`<p class="coach-text">${n.more}</p>`}
@@ -879,8 +879,9 @@ function StreakChip({ b }) {
     : `${left} more this week ${current > 0 ? "to keep it going" : "to start one"}`;
   return html`
     <button class="streak-chip" onClick=${() => setOpen(true)} aria-haspopup="dialog">
-      <span class="streak-flame ${current > 0 ? "" : "cold"}">🔥</span>
-      <span><b>${current > 0 ? `${current}-week streak` : "No streak yet"}</b><span class="fine">${note}</span></span>
+      <span class="streak-badge-icon small ${current > 0 ? "" : "cold"}" aria-hidden="true">🔥</span>
+      <span class="streak-tile-body"><span class="streak-title">Your Streak</span>
+        <b>${current > 0 ? `${current} week${current === 1 ? "" : "s"} in a row` : "No streak yet"}</b><span class="fine">${note}</span></span>
       <span class="streak-badges">${b.earnedCount} badge${b.earnedCount === 1 ? "" : "s"}<${Icon} name="chevR" size=${14} /></span>
     </button>
     ${open && html`<${StreakDialog} b=${b} onClose=${() => setOpen(false)} />`}`;

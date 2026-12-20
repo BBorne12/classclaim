@@ -650,8 +650,12 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .streak-chip:hover { border-color: color-mix(in srgb, var(--warm) 55%, var(--border)); box-shadow: 0 4px 14px rgba(16, 24, 56, .10); }
 .streak-chip:active { transform: scale(.99); }
 .streak-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.streak-chip > span:nth-child(2) { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
-.streak-chip b { font-size: 0.875rem; }
+.streak-chip { align-items: flex-start; gap: 12px; padding: 14px 14px 12px; }
+.streak-tile-body { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.streak-title { font-size: 0.875rem; font-weight: 700; color: var(--warm-ink); letter-spacing: .01em; }
+.streak-chip b { font-size: 1.0625rem; line-height: 1.35; }
+.streak-chip .streak-badges { align-self: center; }
+.streak-badge-icon.small { width: 34px; height: 34px; font-size: 1.125rem; }
 .streak-badges { display: inline-flex; align-items: center; gap: 2px; font-size: 0.8125rem; font-weight: 600; color: var(--accent); white-space: nowrap; }
 .streak-flame { font-size: 1.375rem; line-height: 1; }
 .streak-flame.cold { filter: grayscale(1); opacity: .45; }
@@ -707,7 +711,9 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .coach-tag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: var(--accent-soft); color: var(--accent); }
 .coach-tag.warn { background: color-mix(in srgb, var(--warn) 16%, var(--surface)); color: var(--warn); }
 .coach-open { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-size: 0.875rem; font-weight: 600; color: var(--accent); }
-:root { --warm: #f08c00; }
+:root { --warm: #f08c00; --warm-ink: #c2410c; }
+:root[data-theme="dark"] { --warm-ink: #ffa94d; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --warm-ink: #ffa94d; } }
 .coach-dialog { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 9%, var(--surface)), var(--surface) 45%); }
 .streak-dialog { background: linear-gradient(160deg, color-mix(in srgb, var(--warm) 11%, var(--surface)), var(--surface) 45%); }
 .streak-badge-icon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 999px; font-size: 1.5rem; background: color-mix(in srgb, var(--warm) 18%, var(--surface)); }
