@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220q";
-import { computeBadges } from "./badges.js?v=20261220q";
+import { createBackend } from "./backend.js?v=20261220r";
+import { computeBadges } from "./badges.js?v=20261220r";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -904,6 +904,13 @@ function StreakChip({ b }) {
 // The streak, opened: this week's progress, the badges closest to earning, and the latest one earned.
 function StreakDialog({ b, onClose }) {
   useModal(onClose);
+  // Easter egg: pull the card up. Loaded only once the card is open.
+  const card = useRef(null);
+  useEffect(() => {
+    let off = null, gone = false;
+    import("./stickman.js?v=20261220r").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    return () => { gone = true; off?.(); };
+  }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
   const go = (e) => {
     e.preventDefault();
@@ -917,7 +924,7 @@ function StreakDialog({ b, onClose }) {
   const when = (ymd) => ymdLabel(ymd, { month: "short", day: "numeric" });
   return html`
     <div class="scrim" onClick=${onClose}></div>
-    <div class="dialog coach-dialog streak-dialog" role="dialog" aria-modal="true" aria-labelledby="streak-title">
+    <div class="dialog coach-dialog streak-dialog" ref=${card} role="dialog" aria-modal="true" aria-labelledby="streak-title">
       <button class="icon-btn dialog-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
       <div class="coach-head">
         <span class="streak-badge-icon ${current > 0 ? "" : "cold"}" aria-hidden="true">🔥</span>
