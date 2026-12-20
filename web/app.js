@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220o";
-import { computeBadges } from "./badges.js?v=20261220o";
+import { createBackend } from "./backend.js?v=20261220p";
+import { computeBadges } from "./badges.js?v=20261220p";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -1020,6 +1020,8 @@ function PlanView({ data, now, onOpen, actions, busy }) {
   const troubleCount = data.rules.filter((r) => (r.active && r.lapsed) || !nextFor(r) || (ck?.due && ck.pendingIds.has(r.id))).length;
   const next = coming[0];
   const nextWhen = next && (([h, sub]) => `${h}${h === "Today" || h === "Tomorrow" ? "" : sub ? " " + sub : ""} · ${time(next.cls.starts_at)}`)(dayHead(fYmd.format(new Date(next.cls.starts_at))));
+  // AutoBook bookings still waiting for booking to open.
+  const autoUpcoming = coming.filter((r) => !r.isReminder && r.status === "scheduled").length;
   const last = history[0];
   const lastStatus = last && (new Date(last.cls.starts_at) <= now && ["booked", "waitlisted"].includes(last.status) ? "past_" + last.status : last.status);
 
@@ -1038,18 +1040,21 @@ function PlanView({ data, now, onOpen, actions, busy }) {
     ${ck?.due && html`<${CheckinBanner} data=${data} now=${now} actions=${actions} busy=${busy} />`}
     <${StreakChip} b=${data.badges} />
     <div class="tile-grid plan-tiles">
-      <${Tile} icon="calendar" label="Coming up" onClick=${() => setOpen("coming")}
+      <${Tile} icon="calendar" label="Coming up" onClick=${() => (coming.length ? setOpen("coming") : (location.hash = "#/schedule"))}
         title=${next ? next.cls.name : "Nothing coming up"}
         sub=${next ? nextWhen : "Open any class on the schedule to book it or set it to AutoBook."}
-        foot=${next && html`<${Pill} status=${next.isReminder ? "reminder" : next.status} />${coming.length > 1 && html`<span class="fine">${coming.length - 1} more coming up</span>`}`} />
+        foot=${next && html`<${Pill} status=${next.isReminder ? "reminder" : next.status} />`}
+        more=${coming.length ? plural(coming.length, "class", "classes") : "Schedule"} />
       <${Tile} icon="repeat" label="AutoBook" tone=${troubleCount ? "warm" : ""} onClick=${() => setOpen("autobook")}
         title=${data.rules.length ? `${plural(data.rules.length, "weekly class", "weekly classes")}` : "Nothing on AutoBook yet"}
         sub=${[capped && data.rules.length ? `Using ${activeRules} of ${lim}` : "", data.reminderRules.length ? plural(data.reminderRules.length, "weekly reminder") : ""].filter(Boolean).join(" · ") || (data.rules.length ? "Booked the moment booking opens" : "Choose AutoBook on any class to book it every week")}
-        foot=${troubleCount > 0 && html`<span class="coach-tag warn">${troubleCount} ${troubleCount === 1 ? "needs" : "need"} a look</span>`} />
+        foot=${troubleCount > 0 && html`<span class="coach-tag warn">${troubleCount} ${troubleCount === 1 ? "needs" : "need"} a look</span>`}
+        more=${autoUpcoming ? `${autoUpcoming} upcoming` : data.rules.length ? "Manage" : "Set up"} />
       <${Tile} icon="clock" label="Recent activity" onClick=${() => setOpen("recent")}
         title=${last ? last.cls.name : "No activity yet"}
         sub=${last ? `${fDay.format(new Date(last.cls.starts_at))} · ${time(last.cls.starts_at)}` : "What ClassClaim booked, skipped or gave back shows up here."}
-        foot=${last && html`<${Pill} status=${lastStatus} />`} />
+        foot=${last && html`<${Pill} status=${lastStatus} />`}
+        more=${history.length ? "See all" : ""} />
     </div>
 
     ${open === "coming" && html`<${TileCard} icon="calendar" title="Coming up" sub=${coming.length ? plural(coming.length, "class", "classes") : "Nothing yet"} onClose=${close}>
@@ -1397,7 +1402,7 @@ function InsightsView({ backend, now }) {
 
 // The numbers worth showing the Monon Center: what ClassClaim books, and what it gives back.
 // Admin home: one tile per area; each opens a card (a centered pop-up, or a bottom sheet on phones).
-function Tile({ icon, label, title, sub, tone = "", tag, foot, href, onClick, children }) {
+function Tile({ icon, label, title, sub, tone = "", more, foot, href, onClick, children }) {
   const inner = html`
     <span class="tile-icon" aria-hidden="true"><${Icon} name=${icon} size=${18} /></span>
     <span class="tile-body">
@@ -1407,7 +1412,7 @@ function Tile({ icon, label, title, sub, tone = "", tag, foot, href, onClick, ch
       ${sub && html`<span class="tile-sub">${sub}</span>`}
       ${foot && html`<span class="tile-foot">${foot}</span>`}
     </span>
-    <span class="tile-end">${tag}<${Icon} name="chevR" size=${16} /></span>`;
+    <span class="tile-end">${more && html`<span class="tile-more">${more}</span>`}<${Icon} name="chevR" size=${16} /></span>`;
   return href
     ? html`<a class="tile ${tone}" href=${href}>${inner}</a>`
     : html`<button class="tile ${tone}" onClick=${onClick} aria-haspopup="dialog">${inner}</button>`;
@@ -1439,7 +1444,7 @@ function AdminStats({ backend }) {
   const tile = (label, value, note) => html`<div class="stat"><span class="stat-label">${label}</span><b class="stat-value">${value}</b><span class="stat-note">${note}</span></div>`;
   const num = (v, l) => html`<span class="admin-num"><b>${v}</b><span>${l}</span></span>`;
   return html`
-    <${Tile} icon="clock" label="Last 30 days" onClick=${() => setOpen(true)}>
+    <${Tile} icon="clock" label="Last 30 days" more="Details" onClick=${() => setOpen(true)}>
       <span class="admin-nums">${num(s.members, "members")}${num(s.booked_30, "booked")}${num(s.released_30, "given back")}</span>
     </${Tile}>
     ${open && html`<${TileCard} icon="clock" title="Last 30 days" sub="With all-time totals" onClose=${() => setOpen(false)}>
@@ -1472,8 +1477,10 @@ function LimitsAdmin({ backend, run, busy }) {
     <${Tile} icon="bolt" label="Popular class limits" onClick=${() => setOpen(true)}
       title=${d.limited.length ? `${plural(d.limited.length, "class", "classes")} limited` : "No classes limited"}
       sub=${`${d.share}% of spots for AutoBook · ${d.weekly_limit} weekly per member`}
-      foot=${d.suggested.length > 0 && html`<span class="coach-tag warn">${d.suggested.length} suggested to limit</span>`} />
-    ${open && html`<${TileCard} icon="bolt" title="Popular class limits" sub="Keeps fast-filling classes fair" onClose=${() => setOpen(false)}>
+      tone=${d.suggested.length ? "warm" : ""}
+      foot=${d.suggested.length > 0 && html`<span class="coach-tag warn">${d.suggested.length} suggested to limit</span>`}
+      more=${d.suggested.length ? "Review" : "Manage"} />
+    ${open && html`<${TileCard} icon="bolt" tone=${d.suggested.length ? "warm" : ""} title="Popular class limits" sub="Keeps fast-filling classes fair" onClose=${() => setOpen(false)}>
       <p class="lede">On these classes, only ${d.share}% of the spots can be booked by AutoBook (weekly and one-off together), so people who book by hand still have a fair shot. Other classes have no limit. When a class's weekly spots are taken, members can join a line and get the next one.</p>
       <ul class="list list-compact">
         <li>
@@ -1527,10 +1534,10 @@ function AdminCoach({ backend }) {
   const withLine = c.members.filter((m) => m.line);
   const cost = "$" + c.month.cost.toFixed(2);
   return html`
-    <${Tile} icon="sparkle" tone="blue" label="Coach today" onClick=${() => setOpen(true)}
+    <${Tile} icon="sparkle" label="Coach today" more="Read" onClick=${() => setOpen(true)}
       title=${`${plural(withLine.length, "note")} written today`}
       sub=${`About ${cost} so far this month`} />
-    ${open && html`<${TileCard} icon="sparkle" tone="blue" title="Coach today" sub=${`About ${cost} this month · ${plural(c.month.runs, "line")} written`} onClose=${() => setOpen(false)}>
+    ${open && html`<${TileCard} icon="sparkle" title="Coach today" sub=${`About ${cost} this month · ${plural(c.month.runs, "line")} written`} onClose=${() => setOpen(false)}>
       ${withLine.length === 0 && html`<div class="empty">No notes yet today.</div>`}
       <ul class="list coach-admin">
         ${withLine.map((m) => html`<li key=${m.name}><div class="list-main">
@@ -1549,7 +1556,7 @@ function AdminTools({ backend, settings, run, busy }) {
   const live = backend.mode !== "demo";
   const coachOn = settings?.coach_enabled !== false;
   return html`
-    <${Tile} icon="tool" label="Tools and tests" onClick=${() => setOpen(true)}
+    <${Tile} icon="tool" label="Tools and tests" more="Open" onClick=${() => setOpen(true)}
       title="Switches and test sends"
       sub=${`Coach ${coachOn ? "on" : "off"} · Support item ${settings?.show_support ? "showing" : "hidden"}`} />
     ${open && html`<${TileCard} icon="tool" title="Tools and tests" sub="Test sends go only to you" onClose=${() => setOpen(false)}>
@@ -1622,7 +1629,7 @@ function RequestsView({ backend, toast, onChange, settings, run, busy }) {
   const close = () => setOpen(null);
   return html`
     <section class="admin admin-home">
-      <${Tile} icon="userPlus" tone=${pending.length ? "warm" : "quiet"} label="Waiting for approval" onClick=${() => setOpen("approvals")}
+      <${Tile} icon="userPlus" tone=${pending.length ? "warm" : ""} label="Waiting for approval" more=${pending.length ? "Review" : "History"} onClick=${() => setOpen("approvals")}
         title=${pending.length ? `${plural(pending.length, "person", "people")} waiting` : "No one waiting"}
         sub=${pending.length ? names : decided.length ? "See who was recently approved or rejected" : "New requests show up here"} />
       <ul class="list list-compact admin-pause">
@@ -1633,12 +1640,12 @@ function RequestsView({ backend, toast, onChange, settings, run, busy }) {
           </li>
         </ul>
       <div class="tile-grid">
-        <${Tile} icon="chart" label="Class insights" href="#/insights"
+        <${Tile} icon="chart" label="Class insights" more="Open" href="#/insights"
           title="How full classes get" sub="The most and least popular classes and the busiest times" />
         <${AdminStats} backend=${backend} />
         <${LimitsAdmin} backend=${backend} run=${run} busy=${busy} />
         ${settings?.coach_enabled !== false && html`<${AdminCoach} backend=${backend} />`}
-        <${Tile} icon="user" label="Members" onClick=${() => setOpen("members")}
+        <${Tile} icon="user" label="Members" more="Manage" onClick=${() => setOpen("members")}
           title=${plural(members.length, "member")} sub=${trusted ? `${trusted} trusted (skip the monthly check-in)` : "Mark trusted members here"} />
         <${AdminTools} backend=${backend} settings=${settings} run=${run} busy=${busy} />
       </div>

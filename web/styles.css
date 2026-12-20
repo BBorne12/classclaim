@@ -824,3 +824,19 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .plan-card .rule { margin-bottom: 8px; }
 .plan-card .sub-head.mt { margin-top: 18px; }
 .plan-tiles { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+
+/* Tiles and their cards share one look with the coach: a solid blue circle icon and a blue gradient.
+   A tile that needs attention ("warm") turns orange: icon, gradient, label and arrow text together. */
+.tile { --tc: var(--accent); --tc-ink: var(--accent);
+  border-color: color-mix(in srgb, var(--tc) 28%, var(--border));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--tc) 11%, var(--surface)), var(--surface) 70%); }
+.tile.warm { --tc: var(--warm); --tc-ink: var(--warm-ink); border-color: color-mix(in srgb, var(--warm) 40%, var(--border)); }
+.tile:hover { border-color: color-mix(in srgb, var(--tc) 50%, var(--border)); }
+.tile:focus-visible { outline-color: var(--tc); }
+.tile-icon, .tile.warm .tile-icon, .tile-card.warm .tile-icon { background: var(--tc, var(--accent)); color: #fff; border-radius: 999px; }
+.tile-icon.big { border-radius: 999px; }
+.tile-label, .tile.warm .tile-label { color: var(--tc-ink); }
+.tile-end { color: var(--tc-ink); }
+.tile-more { font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
+.tile-card { --tc: var(--accent); background: linear-gradient(160deg, color-mix(in srgb, var(--tc) 9%, var(--surface)), var(--surface) 45%); }
+.tile-card.warm { --tc: var(--warm); background: linear-gradient(160deg, color-mix(in srgb, var(--warm) 11%, var(--surface)), var(--surface) 45%); }
