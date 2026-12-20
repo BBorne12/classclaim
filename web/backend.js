@@ -65,7 +65,7 @@ export async function createBackend(cfg) {
       const { data: { user } } = await sb.auth.getUser();
       const since = new Date(Date.now() - 8 * 86400e3).toISOString();
       const changesSince = new Date(Date.now() - 30 * 86400e3).toISOString();
-      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history, newBadges, limits, coach, coachSkips] = await Promise.all([
+      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history, newBadges, limits, coach, coachSkips, classDays] = await Promise.all([
         q(sb.from("profiles").select("*").eq("id", user.id).single()),
         fetchAll(() => sb.from("classes").select("*").gte("starts_at", since).order("starts_at").order("slot_id")),
         fetchAll(() => sb.from("requests").select("*").eq("user_id", user.id).order("created_at")),
@@ -90,9 +90,11 @@ export async function createBackend(cfg) {
         // The AI coach's notes for this member (extra; never blocks loading).
         q(sb.from("coach_notes").select("notes,generated_at").eq("user_id", user.id).maybeSingle()).catch(() => null),
         q(sb.from("coach_skips").select("*").eq("user_id", user.id).order("created_at")).catch(() => []),
+        // Every date with classes, so holiday closures don't break streaks (extra; never blocks loading).
+        q(sb.rpc("class_days")).catch(() => null),
       ]);
       return { profile, classes, requests, rules, changes, status, pending, settings: settings ?? {}, ahead: ahead ?? [],
-        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [], newBadges: newBadges ?? [], limits: limits ?? [], coach: coach ?? null, coachSkips: coachSkips ?? [] };
+        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [], newBadges: newBadges ?? [], limits: limits ?? [], coach: coach ?? null, coachSkips: coachSkips ?? [], classDays };
     },
 
     link: () => call("link"),
@@ -126,6 +128,8 @@ export async function createBackend(cfg) {
     adminInsights: () => q(sb.rpc("admin_insights")),
     adminLimits: () => q(sb.rpc("admin_limits")),
     setClassLimit: (name, weekday, time, on) => q(sb.rpc("set_class_limit", { p_name: name, p_weekday: weekday, p_time: time, p_on: on })),
+    // Admin: a past class removed from the schedule by mistake was held after all.
+    classHappened: (slot_id) => q(sb.rpc("admin_class_happened", { p_slot: slot_id })),
     setPopularShare: (value) => q(sb.from("app_settings").update({ popular_share: value, updated_at: new Date().toISOString() }).eq("id", 1)),
     setWeeklyLimit: (value) => q(sb.from("app_settings").update({ weekly_limit: value, updated_at: new Date().toISOString() }).eq("id", 1)),
     joinLimitLine: (x) => q(sb.from("limit_waits").insert(x)),
@@ -489,6 +493,12 @@ function createDemoBackend() {
       return { share: settingsNow().popular_share ?? 50, weekly_limit: settingsNow().weekly_limit ?? 6,
         limited: data.limited.map((l) => { const x = limitStatus(l); return { n: l.n, w: l.w, t: l.t, room: x.room, line: x.line }; }),
         suggested: sug ? [{ n: sug.name, w: sug.weekday, t: sug.local_time, cap: sug.capacity, measured: 2, fast: 1, med: 50 }] : [] };
+    },
+    async classHappened(slot_id) {
+      const c = data.classes.find((x) => x.slot_id === slot_id);
+      if (!c || !c.removed_at || new Date(c.starts_at) > new Date()) throw new Error("Only a class that has started and was removed can be marked as held.");
+      c.removed_at = null;
+      save();
     },
     async setClassLimit(n, w, t, on) {
       data.limited = data.limited.filter((l) => keyOf(l.n, l.w, l.t) !== keyOf(n, w, t));

@@ -2,8 +2,15 @@
 // A class counts once it has started and the member was still booked into it.
 // Weeks run Sunday to Saturday, like the schedule.
 //
+// Two things the member can't help never break a streak:
+// - A class they were booked into that the Monon Center removed from the schedule within 24 hours
+//   of its start (st 'removed') counts toward that week's streak, but toward no other badge.
+// - Holidays: with classDays (every date that had classes), a week the Monon Center was closed on
+//   one of its usual class days needs one class fewer (never fewer than 1), and a week with no
+//   classes at all is skipped: it neither adds to the streak nor breaks it.
+//
 // history rows (from my_class_history): { s: starts_at, d: 'YYYY-MM-DD', t: 'HH:MM', w: weekday 0=Sun,
-//   n: name, i: instructor, f: format, st: 'booked'|'cancelled', cv: cancelled_via, ca: completed_at, r: weekly }
+//   n: name, i: instructor, f: format, st: 'booked'|'cancelled'|'removed', cv: cancelled_via, ca: completed_at, r: weekly }
 
 export const STREAK_GOAL = 2; // classes in a week to keep the streak going
 
@@ -62,7 +69,49 @@ function weekRuns(items, goal) {
   }
   return best;
 }
-const longestStreak = (items) => weekRuns(items, STREAK_GOAL);
+
+// The streak goal for each week, from the days the Monon Center had classes (see the top of this file).
+// Returns weekGoal(weekStart): STREAK_GOAL normally, less in a holiday week, 0 for a week with no classes.
+function streakGoals(classDays) {
+  const days = new Set((classDays || []).map(String));
+  if (days.size < 14) return () => STREAK_GOAL; // not enough schedule to tell a holiday from a gap
+  const sorted = [...days].sort();
+  const first = sorted[0], last = sorted[sorted.length - 1];
+  // Usual class days: weekdays with classes in at least half the weeks.
+  const perDay = Array(7).fill(0);
+  for (const d of days) perDay[new Date(d + "T12:00:00Z").getUTCDay()]++;
+  const top = Math.max(...perDay);
+  const usual = perDay.map((n) => n >= top / 2);
+  const cache = new Map();
+  return (week) => {
+    if (cache.has(week)) return cache.get(week);
+    let closed = 0, known = 0;
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(week, i);
+      if (d < first || d > last || !usual[i]) continue; // outside what we know, or not a usual class day
+      known++;
+      if (!days.has(d)) closed++;
+    }
+    const goal = known && closed === known ? 0 : Math.max(1, STREAK_GOAL - closed);
+    cache.set(week, goal);
+    return goal;
+  };
+}
+
+// Longest run of weeks that reached their goal; weeks with no classes at all are passed over.
+function streakRun(items, weekGoal) {
+  if (!items.length) return 0;
+  const count = new Map();
+  for (const x of items) count.set(weekOf(x.d), (count.get(weekOf(x.d)) ?? 0) + 1);
+  const weeks = [...count.keys()].sort();
+  let best = 0, run = 0;
+  for (let w = weeks[0]; w <= weeks[weeks.length - 1]; w = addDays(w, 7)) {
+    const goal = weekGoal(w), n = count.get(w) ?? 0;
+    if (goal === 0) { if (n > 0) run++; } else if (n >= goal) run++; else run = 0;
+    best = Math.max(best, run);
+  }
+  return best;
+}
 
 // Same class, same day and time, several weeks running.
 const longestRegular = (items) => {
@@ -79,11 +128,15 @@ const weekendPairs = (items) => {
   return n;
 };
 
-export function computeBadges(history, { now = new Date(), formats = {} } = {}) {
+export function computeBadges(history, { now = new Date(), formats = {}, classDays = null } = {}) {
   const all = [...(history || [])].sort((a, b) => String(a.s).localeCompare(String(b.s)));
   const started = (x) => new Date(x.s).getTime() <= now.getTime();
   const done = all.filter((x) => x.st === "booked" && started(x));
   const ahead = all.filter((x) => x.st === "booked" && !started(x));
+  // The streak also counts classes removed from the schedule at the last minute.
+  const streakDone = all.filter((x) => (x.st === "booked" || x.st === "removed") && started(x));
+  const weekGoal = streakGoals(classDays);
+  const longestStreak = (items) => streakRun(items, weekGoal);
   const gaveBack = all.filter((x) => x.st === "cancelled" && x.cv && x.ca &&
     new Date(x.s).getTime() - new Date(x.ca).getTime() >= 12 * 3600e3);
 
@@ -94,18 +147,26 @@ export function computeBadges(history, { now = new Date(), formats = {} } = {}) 
   const weekAhead = ahead.filter(inThisWeek);
 
   // Streak: the current week only adds once it reaches the goal; until then it doesn't break anything.
-  const byWeek = groupBy(done, (x) => weekOf(x.d));
-  const hit = (w) => (byWeek.get(w)?.length ?? 0) >= STREAK_GOAL;
+  // A week with no classes at all (a holiday closure) is passed over.
+  const byWeek = groupBy(streakDone, (x) => weekOf(x.d));
+  const n = (w) => byWeek.get(w)?.length ?? 0;
+  const hit = (w) => weekGoal(w) === 0 ? n(w) > 0 : n(w) >= weekGoal(w);
+  const earliest = streakDone.length ? weekOf(streakDone[0].d) : thisWeek;
   let current = 0;
-  let w = hit(thisWeek) ? thisWeek : addDays(thisWeek, -7);
-  while (hit(w)) { current++; w = addDays(w, -7); }
+  for (let w = hit(thisWeek) ? thisWeek : addDays(thisWeek, -7); w >= earliest; w = addDays(w, -7)) {
+    if (hit(w)) current++;
+    else if (weekGoal(w) !== 0) break;
+  }
+  const goal = weekGoal(thisWeek) || STREAK_GOAL;
   const streak = {
     current,
-    best: longestStreak(done),
-    goal: STREAK_GOAL,
-    thisWeek: weekDone.length,
+    best: longestStreak(streakDone),
+    goal,                       // this week's goal (lower in a holiday week)
+    usualGoal: STREAK_GOAL,
+    holiday: goal < STREAK_GOAL,
+    thisWeek: streakDone.filter(inThisWeek).length,
     plannedThisWeek: weekAhead.length,
-    safe: hit(thisWeek),
+    safe: n(thisWeek) >= goal,
   };
 
   const typeIds = Object.keys(formats).map(Number);
@@ -115,7 +176,7 @@ export function computeBadges(history, { now = new Date(), formats = {} } = {}) 
   const defs = [
     { id: "milestones", emoji: "🏅", name: "Milestones", levels: [10, 25, 50, 100], fn: (l) => l.length,
       desc: (n) => `Take ${n} classes`, unit: "classes" },
-    { id: "streak", emoji: "🔥", name: "On a Roll", levels: [4, 8, 12], fn: longestStreak,
+    { id: "streak", emoji: "🔥", name: "On a Roll", levels: [4, 8, 12], source: "streak", fn: longestStreak,
       desc: (n) => `${n === 8 || n === 11 || n === 18 ? "An" : "A"} ${n}-week streak (${STREAK_GOAL}+ classes every week)`, unit: "weeks in a row", useBest: true },
     { id: "cardio", emoji: "❤️‍🔥", name: "Cardio Week", levels: [3], fn: bestWeek((x) => x.f === 1),
       desc: () => "3 cardio classes in one week", week: (l) => l.filter((x) => x.f === 1).length },
@@ -146,7 +207,7 @@ export function computeBadges(history, { now = new Date(), formats = {} } = {}) 
   ];
 
   const badges = defs.map((b) => {
-    const items = b.source === "gaveBack" ? gaveBack : done;
+    const items = b.source === "gaveBack" ? gaveBack : b.source === "streak" ? streakDone : done;
     const value = b.fn(items);
     const level = b.levels.filter((n) => value >= n).length;
     const next = b.levels[level] ?? null;

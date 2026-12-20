@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220p";
-import { computeBadges } from "./badges.js?v=20261220p";
+import { createBackend } from "./backend.js?v=20261220q";
+import { computeBadges } from "./badges.js?v=20261220q";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -668,7 +668,14 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
         ? html`<button class="btn btn-ghost" disabled=${busy} onClick=${() => actions.cancelReminder(remind, c)}>Cancel the reminder</button>`
         : html`<button class="btn btn-ghost" disabled=${busy} onClick=${() => actions.addReminder(c)}><${Icon} name="bell" />Just remind me when it opens</button>`)}`;
   } else if (state === "removed") {
-    action = html`<div class="status-box bad"><b>This class was removed from the schedule.</b></div>`;
+    const started = new Date(c.starts_at) <= now;
+    action = html`<div class="status-box bad"><b>This class was removed from the schedule.</b></div>
+      ${data.profile.is_admin && started && html`
+        <div class="admin-limit fine">
+          <span><b>Admin:</b> Removed by mistake, but the class was held? Mark it as held so it shows as attended and counts for streaks and badges.</span>
+          <button class="btn btn-ghost btn-sm" disabled=${busy}
+            onClick=${() => confirm(`Mark ${c.name} on ${fDay.format(new Date(c.starts_at))} as held?`) && actions.classHappened(c)}>This class happened</button>
+        </div>`}`;
   }
 
   return html`
@@ -871,6 +878,10 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
     </div>`;
 }
 
+// How the streak works, in one or two sentences (holiday weeks need fewer classes; see badges.js).
+const streakRule = (s) => `A streak is weeks in a row with at least ${s.usualGoal ?? s.goal} classes, Sunday to Saturday.${s.holiday
+  ? ` This is a holiday week, so ${s.goal} class${s.goal === 1 ? "" : "es"} keeps it going.` : ""} Holiday closures and classes the Monon Center removes at the last minute never break it.`;
+
 // The weekly streak, shown above My classes. Links to the Badges page.
 function StreakChip({ b }) {
   const [open, setOpen] = useState(false);
@@ -917,7 +928,7 @@ function StreakDialog({ b, onClose }) {
         <div class="streak-dots">${Array.from({ length: goal }, (_, i) => html`<i class=${i < thisWeek ? "on" : i < thisWeek + plannedThisWeek ? "planned" : ""}></i>`)}</div>
         <span>${safe ? "This week counts. Nice!" : `${thisWeek} of ${goal} classes this week${plannedThisWeek ? `, ${plannedThisWeek} more booked` : ""}`}</span>
       </div>
-      <p class="coach-text small">A streak is weeks in a row with at least ${goal} classes, Sunday to Saturday.</p>
+      <p class="coach-text small">${streakRule(b.streak)}</p>
       ${close.length > 0 && html`<div class="coach-box streak-next"><div>
         <span class="coach-box-label">Closest badges</span>
         <ul class="mini-badges">${close.map((x) => html`<li key=${x.id}>
@@ -955,7 +966,7 @@ function BadgesView({ data }) {
           <div class="streak-dots">${Array.from({ length: goal }, (_, i) => html`<i class=${i < thisWeek ? "on" : i < thisWeek + plannedThisWeek ? "planned" : ""}></i>`)}</div>
           <span>${safe ? "This week counts. Nice!" : `${thisWeek} of ${goal} classes this week${plannedThisWeek ? `, ${plannedThisWeek} more booked` : ""}`}</span>
         </div>
-        <p class="fine">A streak is weeks in a row with at least ${goal} classes (Sunday to Saturday). Best so far: ${best} week${best === 1 ? "" : "s"}.</p>
+        <p class="fine">${streakRule(b.streak)} Best so far: ${best} week${best === 1 ? "" : "s"}.</p>
       </div>
       <div class="stats badge-stats">
         <div class="stat"><span class="stat-label">Classes taken</span><span class="stat-value">${b.total}</span></div>
@@ -2296,7 +2307,7 @@ function App({ backend }) {
       reminderRules: raw.reminderRules ?? [],
       limits: raw.limits ?? [],
       limitByKey: new Map((raw.limits ?? []).map((l) => [ruleKey(l.n, l.w, l.t), l])),
-      badges: computeBadges(raw.history ?? [], { now: new Date(), formats: FORMATS }),
+      badges: computeBadges(raw.history ?? [], { now: new Date(), formats: FORMATS, classDays: raw.classDays }),
     };
   }, [raw]);
 
@@ -2342,6 +2353,7 @@ function App({ backend }) {
     addReminderRule: (c) => run(() => backend.addReminderRule({ class_name: c.name, weekday: c.weekday, local_time: c.local_time }),
       `You'll get a reminder every ${DAYS[c.weekday]} when booking opens for ${c.name}.`),
     deleteReminderRule: (r) => run(() => backend.deleteReminderRule(r.id), "Weekly reminder removed."),
+    classHappened: (c) => run(() => backend.classHappened(c.slot_id), `${c.name} is marked as held.`),
     setClassLimit: (c, on) => run(() => backend.setClassLimit(c.name, c.weekday, c.local_time, on),
       on ? `${c.name} on ${DAYS[c.weekday]}s is now limited.` : `${c.name} on ${DAYS[c.weekday]}s is no longer limited.`),
     joinLine: (c) => run(() => backend.joinLimitLine({ class_name: c.name, weekday: c.weekday, local_time: c.local_time }),
