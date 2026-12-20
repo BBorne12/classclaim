@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220e";
-import { computeBadges } from "./badges.js?v=20261220e";
+import { createBackend } from "./backend.js?v=20261220f";
+import { computeBadges } from "./badges.js?v=20261220f";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -1678,6 +1678,13 @@ function AboutPage({ signedIn }) {
 
 // About: from the account menu, a choice of two guides. Both are pages anyone can open,
 // signed in or not: #/about/members and #/about/admins. The same content as the printed guides.
+const guideChoice = (hash, icon, title, text, onClick) => html`
+  <a class="about-choice" href=${hash} onClick=${onClick}>
+    <span class="about-choice-icon"><${Icon} name=${icon} size=${20} /></span>
+    <span><b>${title}</b><span>${text}</span></span>
+    <${Icon} name="chevR" size=${18} />
+  </a>`;
+
 function AboutDialog({ onClose }) {
   useModal(onClose);
   // Close first (that steps back past the dialog's history entry), then go to the page.
@@ -1687,12 +1694,7 @@ function AboutDialog({ onClose }) {
     else setTimeout(() => { location.hash = hash; });
     onClose();
   };
-  const choice = (hash, icon, title, text) => html`
-    <a class="about-choice" href=${hash} onClick=${(e) => open(e, hash)}>
-      <span class="about-choice-icon"><${Icon} name=${icon} size=${20} /></span>
-      <span><b>${title}</b><span>${text}</span></span>
-      <${Icon} name="chevR" size=${18} />
-    </a>`;
+  const choice = (hash, icon, title, text) => guideChoice(hash, icon, title, text, (e) => open(e, hash));
   return html`
     <div class="scrim" onClick=${onClose}></div>
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="about-title">
@@ -1939,7 +1941,14 @@ function AuthScreen({ backend }) {
         <button class="btn btn-primary btn-block" disabled=${state.step === "busy"}>
           ${state.step === "busy" ? "Checking…" : "Continue"}</button>
       </form>
-      <div class="auth-links"><a href="#/about"><${Icon} name="info" size=${15} />How it works & privacy</a><a href=${demoUrl}><${Icon} name="bolt" size=${15} />Try the demo</a></div>`;
+      <div class="auth-learn">
+        <h2>New to ClassClaim?</h2>
+        <div class="about-choices">
+          ${guideChoice("#/about/members", "user", "For Monon Center members", "Booking, reminders, your coach and badges")}
+          ${guideChoice("#/about/admins", "chart", "For Monon Center administrators", "Fair-use guardrails, admin tools and class insights")}
+        </div>
+      </div>
+      <div class="auth-links"><a href=${demoUrl}><${Icon} name="bolt" size=${15} />Try the demo</a><a href="#/about"><${Icon} name="info" size=${15} />Privacy</a></div>`;
   }
   return html`
     <div class="auth">

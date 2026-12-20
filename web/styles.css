@@ -568,6 +568,9 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
   .guide-tabs { display: flex; }
   .about-card .guide-tabs a { flex: 1; text-align: center; padding: 7px 8px; }
 }
+.auth-learn { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); }
+.auth-learn h2 { font-size: 0.9375rem; margin: 0 0 8px; }
+.auth-learn .about-choice { padding: 11px 12px; }
 .auth-links { display: flex; justify-content: center; gap: 18px; flex-wrap: wrap; margin-top: 16px; }
 .auth-links a { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-weight: 600; font-size: 0.875rem; text-decoration: none; }
 .notice a { color: inherit; text-decoration: underline; }
