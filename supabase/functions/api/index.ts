@@ -585,18 +585,24 @@ async function coachContext() {
     return `#${c.slot_id} ${coachSpan(c)} | ${shortName(c.name)} | ${c.instructor || "no instructor listed"} | ${FORMAT_NAMES[c.format ?? 0] ?? "other"} | ${room}`;
   });
   const scheduleText = `Schedule (next 6 days):\n${lines.join("\n")}`;
-  return { now, schedule, scheduleText, ids: new Set(schedule.map((c) => c.slot_id)) };
+  return { now, schedule, scheduleText, byId: new Map(schedule.map((c) => [c.slot_id, c])) };
 }
 
 async function coachFor(p: { id: string; full_name: string | null; coach_goals: string[] | null }, ctx: Awaited<ReturnType<typeof coachContext>>,
   opts: { force?: boolean } = {}) {
   const since = new Date(ctx.now.getTime() - 75 * 86400e3).toISOString();
-  const [{ data: reqs }, { data: rules }, { data: prev }] = await Promise.all([
+  const [{ data: reqs }, { data: rules }, { data: prev }, { data: skipRows }] = await Promise.all([
     db.from("requests").select("user_id,slot_id,status,rule_id,stand_in_for,cls:classes(slot_id,name,instructor,format,capacity,booked,waitlist,starts_at,ends_at,opens_at,weekday,local_time,removed_at)")
       .eq("user_id", p.id).gte("created_at", since),
     db.from("rules").select("class_name,weekday,local_time,active,lapsed").eq("user_id", p.id),
     db.from("coach_notes").select("basis,generated_at").eq("user_id", p.id).maybeSingle(),
+    db.from("coach_skips").select("kind,class_name,weekday,local_time").eq("user_id", p.id).order("created_at"),
   ]);
+  // "Not for me": classes the member hid, by name or by day and time.
+  const skips = (skipRows ?? []) as { kind: string; class_name: string | null; weekday: number | null; local_time: string | null }[];
+  const skipped = (c: { name: string; weekday: number; local_time: string }) => skips.some((k) => k.kind === "class"
+    ? (k.class_name ?? "").trim().toLowerCase() === c.name.trim().toLowerCase()
+    : k.weekday === c.weekday && k.local_time === c.local_time);
   const all = ((reqs ?? []) as unknown as CoachReq[]).filter((r) => r.cls);
   const nowIso = ctx.now.toISOString();
   const upcoming = all.filter((r) => r.cls!.starts_at > nowIso && ["scheduled", "in_progress", "booked", "waitlisted", "class_removed"].includes(r.status))
@@ -606,7 +612,7 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
   // Only write new notes when something they'd care about changed (or it's a new day).
   const group = (s: string) => (s === "waitlisted" ? "w" : s === "class_removed" ? "x" : "b");
   const today = `${localParts(ctx.now).year}-${localParts(ctx.now).month}-${localParts(ctx.now).day}`;
-  const basis = await sha(JSON.stringify([today, upcoming.map((r) => [r.slot_id, group(r.status)]), rules ?? [], p.coach_goals ?? []]));
+  const basis = await sha(JSON.stringify([today, upcoming.map((r) => [r.slot_id, group(r.status)]), rules ?? [], p.coach_goals ?? [], skips]));
   if (!opts.force && prev?.basis === basis) return "unchanged";
 
   if (!upcoming.length && !past.length && !(rules ?? []).length && !(p.coach_goals ?? []).length) {
@@ -636,6 +642,7 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
         : r.status === "waitlisted" ? "on the waitlist" : r.status === "booked" ? "booked" : "will be auto-booked when booking opens";
       return `- #${c.slot_id} ${coachSpan(c)} ${shortName(c.name)} (${c.instructor || "no instructor"}): ${st}${r.stand_in_for ? `; listed in place of their weekly ${r.stand_in_for}` : ""}${r.rule_id ? "; weekly auto-book" : ""}`;
     }).join("\n") || "none"}`,
+    `Not interested (never suggest these): ${skips.map((k) => k.kind === "class" ? `${k.class_name} (any time)` : `anything on ${WEEKDAYS[k.weekday!]}s at ${hhmmText(k.local_time!)}`).join("; ") || "nothing yet"}`,
     `Past classes (last ~10 weeks):\n${[...byClass].map(([k, e]) => `- ${k}: attended ${e.attended}, cancelled ${e.cancelled}${e.byHand ? `, booked by hand ${e.byHand}` : ""}`).join("\n") || "none yet"}`,
   ].join("\n\n");
 
@@ -654,7 +661,9 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
   }
   const notes: CoachNote[] = (res.parsed_output.notes ?? []).slice(0, 3)
     .filter((n) => COACH_KINDS.includes(n.kind as typeof COACH_KINDS[number]) && typeof n.text === "string" && n.text.trim())
-    .map((n) => ({ kind: n.kind, text: n.text.trim().slice(0, 300), slot_id: n.slot_id != null && ctx.ids.has(n.slot_id) ? n.slot_id : null }));
+    .map((n) => ({ kind: n.kind, text: n.text.trim().slice(0, 300), slot_id: n.slot_id != null && ctx.byId.has(n.slot_id) ? n.slot_id : null }))
+    // Never show a suggestion for a class they hid, even if the model ignored the list.
+    .filter((n) => !(["suggestion", "balance"].includes(n.kind) && n.slot_id != null && skipped(ctx.byId.get(n.slot_id)!)));
   const { error: saveErr } = await db.from("coach_notes").upsert({
     user_id: p.id, notes, basis, generated_at: nowIso, model: COACH_MODEL,
     input_tokens: (res.usage.input_tokens ?? 0) + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0),

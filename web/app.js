@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261219e";
-import { computeBadges } from "./badges.js?v=20261219e";
+import { createBackend } from "./backend.js?v=20261219f";
+import { computeBadges } from "./badges.js?v=20261219f";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -783,7 +783,17 @@ function CoachCard({ data, onOpen, actions, busy }) {
   const [editing, setEditing] = useState(false);
   const [picked, setPicked] = useState(goals ?? []);
   const [hidden, setHidden] = useState(() => localStorage.getItem("cc-coach-hide"));
+  const [asking, setAsking] = useState(null); // index of the note showing "Wrong time / Not my kind"
+  const [gone, setGone] = useState({});      // notes waved off, hidden while the coach writes new ones
   if (data.settings?.coach_enabled === false) return null;
+  const skips = data.coachSkips ?? [];
+  const skipLabel = (k) => k.kind === "class" ? k.class_name : `${DAYS[k.weekday]}s at ${hhmmLabel(k.local_time)}`;
+  const notFor = (i, c, kind) => {
+    setAsking(null);
+    setGone({ ...gone, [(data.coach?.generated_at ?? "") + i]: true });
+    actions.addCoachSkip(kind === "class" ? { kind, class_name: c.name } : { kind, weekday: c.weekday, local_time: c.local_time },
+      kind === "class" ? `Got it. No more ${c.name} suggestions.` : `Got it. No more suggestions for ${DAYS[c.weekday]}s at ${hhmmLabel(c.local_time)}.`);
+  };
   const hide = () => { localStorage.setItem("cc-coach-hide", data.coach?.generated_at ?? ""); setHidden(data.coach?.generated_at ?? ""); };
 
   if (editing || (newMember && hidden !== "welcome")) {
@@ -794,27 +804,38 @@ function CoachCard({ data, onOpen, actions, busy }) {
         <button class="icon-btn" onClick=${close} aria-label="Not now"><${Icon} name="x" size=${16} /></button></div>
       <p class="coach-text">${editing ? "What are you after? Pick any that fit." : "Welcome! What are you after? Pick a few and I'll suggest classes each week."}</p>
       <div class="coach-chips">${COACH_GOALS.map((g) => html`<button class="chip ${picked.includes(g) ? "on" : ""}" aria-pressed=${picked.includes(g)} onClick=${() => toggle(g)}>${g}</button>`)}</div>
+      ${editing && skips.length > 0 && html`
+        <p class="coach-text coach-sub">Not suggested to you</p>
+        <ul class="coach-skips">${skips.map((k) => html`<li key=${k.id}><span>${skipLabel(k)}</span>
+          <button class="coach-link" disabled=${busy} onClick=${() => actions.removeCoachSkip(k, skipLabel(k))}>Undo</button></li>`)}</ul>`}
       <div class="coach-actions">
         <button class="btn btn-primary btn-sm" disabled=${busy || !picked.length}
           onClick=${async () => { await actions.setCoachGoals(picked); setEditing(false); }}>Save</button>
       </div>
     </section>`;
   }
-  if (!notes.length || hidden === data.coach?.generated_at) return null;
+  const shown = notes.map((n, i) => ({ n, i })).filter(({ i }) => !gone[(data.coach?.generated_at ?? "") + i]);
+  if (!shown.length || hidden === data.coach?.generated_at) return null;
   const byId = new Map(data.classes.map((c) => [c.slot_id, c]));
   return html`<section class="coach" aria-label="Your coach">
     <div class="coach-head"><span><${Icon} name="bolt" size=${15} />Your coach this week</span>
       <button class="icon-btn" onClick=${hide} aria-label="Hide until there's something new"><${Icon} name="x" size=${16} /></button></div>
     <ul class="coach-notes">
-      ${notes.map((n, i) => {
+      ${shown.map(({ n, i }) => {
         const c = n.slot_id != null ? byId.get(n.slot_id) : null;
+        const canSkip = c && (n.kind === "suggestion" || n.kind === "balance");
         return html`<li key=${i} class=${"coach-" + n.kind}>
           <${Icon} name=${COACH_ICON[n.kind] ?? "info"} size=${15} />
-          <span>${n.text}${c && html` <button class="coach-link" onClick=${() => onOpen(c.slot_id)}>See class</button>`}</span>
+          <span>${n.text}${c && html` <button class="coach-link" onClick=${() => onOpen(c.slot_id)}>See class</button>`}${canSkip && asking !== i && html`
+            <button class="coach-link coach-quiet" disabled=${busy} onClick=${() => setAsking(i)}>Not for me</button>`}
+            ${canSkip && asking === i && html`<span class="coach-ask">
+              <button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => notFor(i, c, "time")}>Wrong time</button>
+              <button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => notFor(i, c, "class")}>Not my kind of class</button>
+              <button class="coach-link coach-quiet" onClick=${() => setAsking(null)}>Cancel</button></span>`}</span>
         </li>`;
       })}
     </ul>
-    <p class="coach-foot">Written by AI from your classes. Check details on the schedule. <button class="coach-link" onClick=${() => { setPicked(goals ?? []); setEditing(true); }}>${goals?.length ? "Change goals" : "Set goals"}</button></p>
+    <p class="coach-foot">Written by AI from your classes. Check details on the schedule. <button class="coach-link" onClick=${() => { setPicked(goals ?? []); setEditing(true); }}>${goals?.length ? "Change goals" : "Set goals"}${skips.length ? ` (${skips.length} hidden)` : ""}</button></p>
   </section>`;
 }
 
@@ -1924,6 +1945,8 @@ function App({ backend }) {
     confirmRules: (ids) => run(() => backend.confirmRules(ids), ids ? "Kept. It'll keep booking every week." : "All kept. Thanks for checking in!"),
     setConfirmEmail: (v) => run(() => backend.setConfirmEmail(data.profile.id, v), v ? "Check-in emails are back on." : "Check-in emails turned off."),
     setCoachGoals: (goals) => run(() => backend.setCoachGoals(data.profile.id, goals), "Saved. Your coach will use these."),
+    addCoachSkip: (skip, text) => run(() => backend.addCoachSkip(skip), text),
+    removeCoachSkip: (k, label) => run(() => backend.removeCoachSkip(k.id), `${label} can be suggested again.`),
   };
 
   if (route.name === "about") return html`<${AboutPage} signedIn=${!!session} />`;

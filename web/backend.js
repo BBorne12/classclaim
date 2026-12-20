@@ -65,7 +65,7 @@ export async function createBackend(cfg) {
       const { data: { user } } = await sb.auth.getUser();
       const since = new Date(Date.now() - 8 * 86400e3).toISOString();
       const changesSince = new Date(Date.now() - 30 * 86400e3).toISOString();
-      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history, newBadges, limits, coach] = await Promise.all([
+      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history, newBadges, limits, coach, coachSkips] = await Promise.all([
         q(sb.from("profiles").select("*").eq("id", user.id).single()),
         fetchAll(() => sb.from("classes").select("*").gte("starts_at", since).order("starts_at").order("slot_id")),
         fetchAll(() => sb.from("requests").select("*").eq("user_id", user.id).order("created_at")),
@@ -89,9 +89,10 @@ export async function createBackend(cfg) {
         q(sb.rpc("limits_status")).catch(() => []),
         // The AI coach's notes for this member (extra; never blocks loading).
         q(sb.from("coach_notes").select("notes,generated_at").eq("user_id", user.id).maybeSingle()).catch(() => null),
+        q(sb.from("coach_skips").select("*").eq("user_id", user.id).order("created_at")).catch(() => []),
       ]);
       return { profile, classes, requests, rules, changes, status, pending, settings: settings ?? {}, ahead: ahead ?? [],
-        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [], newBadges: newBadges ?? [], limits: limits ?? [], coach: coach ?? null };
+        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [], newBadges: newBadges ?? [], limits: limits ?? [], coach: coach ?? null, coachSkips: coachSkips ?? [] };
     },
 
     link: () => call("link"),
@@ -105,6 +106,16 @@ export async function createBackend(cfg) {
     async setCoachGoals(id, goals) {
       await q(sb.from("profiles").update({ coach_goals: goals }).eq("id", id));
       if (goals.length) await call("coach_me").catch(() => null);
+    },
+    // "Not for me" on a coach suggestion; the coach then writes a replacement.
+    async addCoachSkip(skip) {
+      const { error } = await sb.from("coach_skips").insert(skip);
+      if (error && error.code !== "23505") throw new Error(error.message); // 23505: already hidden
+      await call("coach_me").catch(() => null);
+    },
+    async removeCoachSkip(id) {
+      await q(sb.from("coach_skips").delete().eq("id", id));
+      await call("coach_me").catch(() => null);
     },
     sendTestDigest: (kind = "evening") => call("digest_test", { kind }),
     emailPeek: (token) => call("email_peek", { token }),
@@ -266,7 +277,9 @@ function createDemoBackend() {
     const wd = (c) => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][c.weekday];
     const tm = (c) => { const [h, m] = c.local_time.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
     const mine = new Set(data.requests.map((r) => r.slot_id));
-    const soon = data.classes.filter((c) => !c.removed_at && !mine.has(c.slot_id) && new Date(c.starts_at).getTime() > t0 + 86400e3
+    const hidden = (c) => (data.coachSkips ?? []).some((k) => k.kind === "class" ? k.class_name.toLowerCase() === c.name.toLowerCase()
+      : k.weekday === c.weekday && k.local_time === c.local_time);
+    const soon = data.classes.filter((c) => !c.removed_at && !mine.has(c.slot_id) && !hidden(c) && new Date(c.starts_at).getTime() > t0 + 86400e3
       && new Date(c.starts_at).getTime() < t0 + 5 * 86400e3 && (c.capacity ?? 0) - (c.booked ?? 0) > 5);
     const stretch = soon.find((c) => c.format === 2);
     const strength = soon.find((c) => c.format === 4);
@@ -276,7 +289,7 @@ function createDemoBackend() {
     if (stretch) notes.push({ kind: "balance", slot_id: stretch.slot_id,
       text: `Your week leans on cardio. ${stretch.name} on ${wd(stretch)} at ${tm(stretch)} would add an easy stretch day.` });
     notes.push({ kind: "automate", slot_id: null, text: "You've booked the same class by hand a few weeks running. Choose Every week on it and ClassClaim will grab it for you." });
-    return { notes, generated_at: "demo-" + new Date(t0).toDateString() };
+    return { notes, generated_at: `demo-${new Date(t0).toDateString()}-${(data.coachSkips ?? []).length}` };
   }
 
   function materialize() {
@@ -339,7 +352,7 @@ function createDemoBackend() {
         reminders: data.reminders.filter((x) => x.status !== "sent"), reminderRules: data.reminderRules,
         pending: data.access.filter((r) => r.status === "pending"), settings: data.settings ?? { show_support: false },
         ahead: data.requests.filter((r) => r.status === "waitlisted").map((r) => ({ slot_id: r.slot_id, ahead: r.slot_id % 3 })),
-        history: demoHistory(), limits: data.limited.map(limitStatus), coach: demoCoach() });
+        history: demoHistory(), limits: data.limited.map(limitStatus), coach: demoCoach(), coachSkips: data.coachSkips ?? [] });
     },
     async link() { return { full_name: data.profile.full_name, mine: [] }; },
     async setMononLogin(username) {
@@ -439,6 +452,8 @@ function createDemoBackend() {
     async setShowSupport(value) { data.settings = { ...(data.settings ?? {}), show_support: value }; },
     async setCoachEnabled(value) { data.settings = { ...(data.settings ?? {}), coach_enabled: value }; save(); },
     async setCoachGoals(_id, goals) { await new Promise((r) => setTimeout(r, 400)); data.profile.coach_goals = goals; save(); },
+    async addCoachSkip(skip) { await new Promise((r) => setTimeout(r, 600)); (data.coachSkips ??= []).push({ id: uid(), created_at: now().toISOString(), ...skip }); save(); },
+    async removeCoachSkip(id) { await new Promise((r) => setTimeout(r, 400)); data.coachSkips = (data.coachSkips ?? []).filter((k) => k.id !== id); save(); },
     async setBookingPaused(value) { data.settings = { ...(data.settings ?? {}), booking_paused: value }; },
     // Pretend history: the demo's classes repeated over past weeks with made-up (steady) numbers.
     async adminInsights() {
