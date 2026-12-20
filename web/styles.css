@@ -526,6 +526,48 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .about-card li { margin: 6px 0; line-height: 1.5; }
 .about-card li b { color: var(--text); }
 .about-card a:not(.btn) { color: var(--accent); }
+/* About: the choice of guides, and the guide pages */
+.about-choices { display: grid; gap: 10px; margin: 6px 0 4px; text-align: left; }
+.about-choice { display: flex; align-items: center; gap: 12px; padding: 13px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2); color: var(--text); text-decoration: none; }
+.about-choice:hover { border-color: var(--accent); }
+.about-choice > span:nth-child(2) { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.about-choice b { font-size: 0.9375rem; }
+.about-choice > span:nth-child(2) span { font-size: 0.8125rem; color: var(--text-2); line-height: 1.4; }
+.about-choice > svg { color: var(--text-3); flex-shrink: 0; }
+.about-choice-icon { flex-shrink: 0; width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+.dialog .fine.center a { color: var(--accent); font-weight: 600; }
+.guide-links { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 4px 0 16px; }
+.guide-links a { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 0.875rem; text-decoration: none; }
+.about-card.guide { width: min(760px, 100%); }
+.guide-tabs { display: inline-flex; gap: 4px; padding: 4px; margin: 2px 0 18px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; max-width: 100%; }
+.about-card .guide-tabs a { padding: 7px 14px; border-radius: 9px; font-weight: 600; font-size: 0.875rem; color: var(--text-2); text-decoration: none; white-space: nowrap; }
+.about-card .guide-tabs a.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.guide .guide-eyebrow { font-size: 0.75rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--accent); margin: 0 0 6px; }
+.guide h1 { font-size: 1.75rem; line-height: 1.15; text-wrap: balance; }
+.guide p { margin: 0 0 10px; line-height: 1.55; }
+.guide p.guide-lede { font-size: 1.0625rem; color: var(--text); }
+.guide h2 { font-size: 1.125rem; margin: 26px 0 10px; }
+.guide-callout { background: var(--accent-soft); border-radius: 12px; padding: 12px 14px; line-height: 1.5; color: var(--text); margin: 4px 0 10px; }
+.guide-callout.warm { background: color-mix(in srgb, #f59f00 14%, var(--surface)); }
+.guide-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.guide-cards.two { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.guide-card { background: var(--surface-2); border-left: 4px solid var(--gc, var(--accent)); border-radius: 10px; padding: 10px 12px; }
+.guide-card h3 { font-size: 0.875rem; margin: 0 0 3px; }
+.guide .guide-card p { font-size: 0.8125rem; color: var(--text-2); margin: 0; line-height: 1.45; }
+.guide p.guide-after { margin-top: 12px; }
+.guide-when { display: grid; grid-template-columns: 165px 1fr; margin: 4px 0 0; border: 1px solid var(--border); border-radius: 12px; padding: 4px 14px; font-size: 0.875rem; }
+.guide-when dt, .guide-when dd { margin: 0; padding: 8px 0; border-top: 1px solid var(--border); line-height: 1.45; }
+.guide-when dt { font-weight: 700; padding-right: 12px; }
+.guide-when dd { color: var(--text-2); }
+.guide-when dt:first-of-type, .guide-when dt:first-of-type + dd { border-top: 0; }
+.guide .guide-foot { margin-top: 24px; }
+@media (max-width: 560px) {
+  .guide h1 { font-size: 1.4375rem; }
+  .guide-when { grid-template-columns: 1fr; }
+  .guide-when dd { border-top: 0; padding-top: 0; }
+  .guide-tabs { display: flex; }
+  .about-card .guide-tabs a { flex: 1; text-align: center; padding: 7px 8px; }
+}
 .auth-links { display: flex; justify-content: center; gap: 18px; flex-wrap: wrap; margin-top: 16px; }
 .auth-links a { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-weight: 600; font-size: 0.875rem; text-decoration: none; }
 .notice a { color: inherit; text-decoration: underline; }

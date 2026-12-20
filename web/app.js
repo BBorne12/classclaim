@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220d";
-import { computeBadges } from "./badges.js?v=20261220d";
+import { createBackend } from "./backend.js?v=20261220e";
+import { computeBadges } from "./badges.js?v=20261220e";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -1401,7 +1401,7 @@ function AdminSettings({ backend, settings, run, busy }) {
             onChange=${(e) => run(() => backend.setShowSupport(e.target.checked), e.target.checked ? "Support item is now showing." : "Support item hidden.")} /><span></span></label>
         </li>
         <li>
-          <div class="list-main"><b>AI coach</b><span>Shows each member a short card on My classes with heads-ups and class suggestions, written by Claude Haiku from their bookings. Costs a few cents a month.</span></div>
+          <div class="list-main"><b>AI coach</b><span>Gives each member a short personal note a day on My classes and in the morning email, written by Claude Haiku from their classes. Costs a few cents a month.</span></div>
           <label class="switch"><input type="checkbox" checked=${settings?.coach_enabled !== false} disabled=${busy}
             onChange=${(e) => run(() => backend.setCoachEnabled(e.target.checked), e.target.checked ? "The coach is on." : "The coach is off.")} /><span></span></label>
         </li>
@@ -1639,6 +1639,7 @@ function AboutPage({ signedIn }) {
   return html`<div class="auth about"><div class="auth-card about-card">
     <div class="brand brand-lg"><span class="logo">${logo}</span>${CFG.appName || "ClassClaim"}</div>
     <h1>How it works & privacy</h1>
+    <div class="guide-links"><a href="#/about/members"><${Icon} name="user" size=${15} />Guide for members</a><a href="#/about/admins"><${Icon} name="chart" size=${15} />Guide for administrators</a></div>
     <p>ClassClaim is a free, independent helper for Monon Community Center group fitness members. It books the classes you choose the moment booking opens, so you don't have to be at your phone at that exact minute.</p>
 
     <h2>How it works</h2>
@@ -1673,6 +1674,187 @@ function AboutPage({ signedIn }) {
     <p class="fine">${DISCLAIMER}</p>
     <a class="btn btn-ghost btn-block" href=${back}>${signedIn ? "Back to ClassClaim" : "Back"}</a>
   </div></div>`;
+}
+
+// About: from the account menu, a choice of two guides. Both are pages anyone can open,
+// signed in or not: #/about/members and #/about/admins. The same content as the printed guides.
+function AboutDialog({ onClose }) {
+  useModal(onClose);
+  // Close first (that steps back past the dialog's history entry), then go to the page.
+  const open = (e, hash) => {
+    e.preventDefault();
+    if (history.state?.ccModal) addEventListener("popstate", () => { location.hash = hash; }, { once: true });
+    else setTimeout(() => { location.hash = hash; });
+    onClose();
+  };
+  const choice = (hash, icon, title, text) => html`
+    <a class="about-choice" href=${hash} onClick=${(e) => open(e, hash)}>
+      <span class="about-choice-icon"><${Icon} name=${icon} size=${20} /></span>
+      <span><b>${title}</b><span>${text}</span></span>
+      <${Icon} name="chevR" size=${18} />
+    </a>`;
+  return html`
+    <div class="scrim" onClick=${onClose}></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="about-title">
+      <button class="icon-btn dialog-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
+      <div class="auth-icon">${logo}</div>
+      <h2 id="about-title">About ClassClaim</h2>
+      <p>A short guide to what ClassClaim does and how it works. Pick the one that fits you.</p>
+      <div class="about-choices">
+        ${choice("#/about/members", "user", "For Monon Center members", "Booking, reminders, your coach and badges")}
+        ${choice("#/about/admins", "chart", "For Monon Center administrators", "Fair-use guardrails, admin tools and class insights")}
+      </div>
+      <p class="fine center"><a href="#/about" onClick=${(e) => open(e, "#/about")}>Privacy details</a></p>
+    </div>`;
+}
+
+const GUIDE_COLORS = { green: "#2f9e5b", red: "#e5484d", purple: "#8e4ec6", yellow: "#d4a72c", blue: "var(--accent)", teal: "#1f8a8a" };
+const gCard = (color, title, text) => html`<div class="guide-card" style=${{ "--gc": GUIDE_COLORS[color] }}><h3>${title}</h3><p>${text}</p></div>`;
+const gWhen = (rows) => html`<dl class="guide-when">${rows.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`;
+
+function GuidePage({ which, signedIn }) {
+  const back = signedIn ? "#/schedule" : location.pathname;
+  const tab = (id, label) => html`<a class=${"seg-btn" + (which === id ? " on" : "")} href=${"#/about/" + id} aria-current=${which === id ? "page" : null}>${label}</a>`;
+  useEffect(() => { scrollTo(0, 0); }, [which]);
+  return html`<div class="auth about"><div class="auth-card about-card guide">
+    <div class="brand brand-lg"><span class="logo">${logo}</span>${CFG.appName || "ClassClaim"}</div>
+    <nav class="guide-tabs" aria-label="Guides">${tab("members", "For members")}${tab("admins", "For administrators")}</nav>
+    ${which === "admins" ? html`<${AdminGuide} />` : html`<${MemberGuide} />`}
+    <p class="fine guide-foot">${DISCLAIMER} <a href="#/about">Privacy details</a></p>
+    <a class="btn btn-ghost btn-block" href=${back}>${signedIn ? "Back to ClassClaim" : "Back"}</a>
+  </div></div>`;
+}
+
+function MemberGuide() {
+  const limit = CFG.weeklyLimit || 6;
+  return html`
+    <p class="guide-eyebrow">For Monon Community Center members</p>
+    <h1>Monon group fitness classes, made easy.</h1>
+    <p class="guide-lede">See every group fitness class and how full it is, get booked the second booking opens, and get reminded before you go. ClassClaim does the clicking for you.</p>
+
+    <div class="guide-callout"><b>Set it once. Booked every week.</b> Pick your regular classes one time, and ClassClaim claims each one the moment booking opens, every week.</div>
+
+    <h2>Everything else it does</h2>
+    <div class="guide-cards">
+      ${gCard("blue", "Your coach", "A short, personal note each day about your streak, badges and classes.")}
+      ${gCard("blue", "Badges and streaks", "14 badges and a weekly streak, just for you.")}
+      ${gCard("red", "See how full it is", "Fill bars, spots left and waitlist counts.")}
+      ${gCard("yellow", "Your place in line", "How many ClassClaim members are ahead of you on a waitlist.")}
+      ${gCard("purple", "Booked at the open", "One class or many, claimed the second booking opens.")}
+      ${gCard("green", "Or just a nudge", "Rather book yourself? Get a reminder when booking opens instead.")}
+      ${gCard("red", "Reminders", "Email summaries, and a nudge 30 minutes before class.")}
+      ${gCard("blue", "Notifications", "Booked, waitlisted or changed? Your phone tells you.")}
+      ${gCard("purple", `"Can't make it"`, "One tap gives your spot to someone else.")}
+      ${gCard("green", "Keeps up with changes", "Moved, cancelled or renamed for the week? You're told.")}
+      ${gCard("green", "Installs like an app", "Add it to your home screen. No app store needed.")}
+      ${gCard("yellow", "Easy to read", "Large text and dark mode, from the account menu.")}
+    </div>
+
+    <h2>Your coach</h2>
+    <p>At the top of My classes, and in your morning email, a short note written for you each day about your streak, badges you're close to, your routine and what's coming up.</p>
+    <ul>
+      <li><b>A class suggestion</b> now and then (at most about once a week), only for classes with open spots. <b>Not for me</b> hides it for good.</li>
+      <li><b>A heads-up</b> if one of your classes is removed or changed.</li>
+      <li><b>Sundays</b> look back on your week. <b>Coach settings</b> lets you pick what you're after.</li>
+    </ul>
+
+    <h2>Badges and your streak</h2>
+    <p>Your streak counts weeks in a row with at least 2 classes (Sunday to Saturday). Badges celebrate milestones, variety and being a good sport, and nobody else sees them. One class short on a Saturday? A notification that morning points to a class with room.</p>
+
+    <h2>What you'll hear, and when</h2>
+    ${gWhen([
+      ["When booking opens", "Booked, waitlisted (only if you allowed it) or missed: you're told. Booking yourself? A reminder instead."],
+      ["7 PM the night before", html`Email summary of tomorrow's classes, each with <b>Can't make it</b>.`],
+      ["5 AM the day of", "Optional morning email with today's classes and your coach's note."],
+      ["30 minutes before", html`A notification with <b>Can't make it</b>, so your spot can go to someone else.`],
+      ["Anytime", "A class moves or is cancelled, a badge is earned, or a weekly spot opens up for you."],
+      ["The 1st of the month", "Confirm the weekly classes you still want. Unconfirmed ones pause on the 5th."],
+    ])}
+
+    <h2>Playing fair</h2>
+    <ul>
+      <li>Up to <b>${limit} weekly classes</b> per person.</li>
+      <li><b>Popular classes</b> keep spots open for people who book by hand. Join the line and you'll get the next weekly spot.</li>
+      <li>Waitlists only if you say so, and giving a spot back is one tap.</li>
+    </ul>
+
+    <h2>How to join</h2>
+    <ol>
+      <li>Go to <b>ClassClaim.cc</b> on your phone or computer.</li>
+      <li>Enter the email (or username) you use for Monon classes.</li>
+      <li>Get a quick OK: ClassClaim is invite-only, and each new member is approved by hand.</li>
+      <li>Sign in with the emailed code, then install it and turn on notifications.</li>
+    </ol>`;
+}
+
+function AdminGuide() {
+  const limit = CFG.weeklyLimit || 6;
+  return html`
+    <p class="guide-eyebrow">For Monon Community Center staff and administrators</p>
+    <h1>How ClassClaim works, and how it keeps classes fair</h1>
+    <p class="guide-lede">ClassClaim is a web app that books Monon group fitness classes the moment booking opens, reminds members before class and makes it easy to give a spot back. It is independent and invite-only. This guide explains how it works, the tools it gives administrators, and how it keeps classes fair for everyone, including people who don't use it.</p>
+
+    <h2>How it works</h2>
+    <p>Members pick classes once, or set them to be booked every week. When booking opens, ClassClaim books through the public schedule with the member's own email, joining a waitlist only if they allowed it. Members who'd rather book themselves can get a reminder the moment booking opens instead.</p>
+
+    <h2>Auto-booking, with guardrails</h2>
+    <div class="guide-callout warm"><b>The fair worry:</b> if software grabs spots the second booking opens, people who book by hand could be shut out, and spots could be held by people who stopped coming. ClassClaim is built around these limits so that doesn't happen:</div>
+    <div class="guide-cards">
+      ${gCard("green", "A limit per person", `Up to ${limit} weekly auto-booked classes each. The admin can change the number.`)}
+      ${gCard("red", "Limits on popular classes", "On classes that fill within about an hour, only half the spots (adjustable) can be auto-booked. The rest stay open for people booking by hand.")}
+      ${gCard("purple", "Monthly check-in", "On the 1st, members confirm the weekly classes they still want. Anything not confirmed by the 5th is paused.")}
+      ${gCard("yellow", "Giving spots back is easy", `The evening email, morning email and 30-minute reminder each have a "Can't make it" button that cancels and frees the spot.`)}
+      ${gCard("blue", "No special access", "The same public schedule and rules as everyone, with requests labeled ClassClaim.cc. Members are approved by hand.")}
+      ${gCard("teal", "An off switch", "One switch pauses all booking, syncing and cancelling instantly, for example if the Monon Center asks.")}
+    </div>
+
+    <h2>Helping people get into the classes they need</h2>
+    <div class="guide-cards two">
+      ${gCard("green", "A fair line for popular classes", "When a limited class's weekly spots are taken, members join a line. When one frees up, the next person gets 24 hours to claim it.")}
+      ${gCard("blue", "Spots go back into circulation", `"Can't make it" cancels on the real schedule, so the spot opens up for anyone, including people on the waitlist.`)}
+      ${gCard("purple", "Follows schedule changes", "Checked hourly. A class renamed for one week is still booked; moved or cancelled classes are flagged.")}
+      ${gCard("yellow", "Points to classes with room", "The coach only suggests classes with open spots, and members see fill bars and waitlists before they choose.")}
+    </div>
+
+    <h2>Admin tools</h2>
+    <div class="guide-cards">
+      ${gCard("blue", "Members and approvals", "Approve new members (admins are notified when someone is waiting), and mark trusted members who skip the check-in.")}
+      ${gCard("green", "Fair-use settings", "The weekly limit, the share of spots on popular classes, and which classes are limited, suggested by how fast they fill.")}
+      ${gCard("red", "Controls and tests", "Pause all booking, switch the AI coach on or off, and send test emails and notifications.")}
+    </div>
+    <p class="guide-after"><b>Activity at a glance,</b> for the last 30 days and all time: members, weekly auto-books, classes booked, spots given back, classes skipped before booking, and weekly classes paused at check-in.</p>
+
+    <h2>Class insights for the Monon Center</h2>
+    <p>ClassClaim records how full every class gets on the public schedule, counting everyone, not just its own members, with extra readings after booking opens to measure fill speed. Over 4 weeks, 12 weeks or all time:</p>
+    <div class="guide-cards">
+      ${gCard("blue", "The headline numbers", "Classes held and cancelled, average fill, share that were full or had a waitlist, and share booked through ClassClaim.")}
+      ${gCard("red", "Demand", "The most in-demand classes (candidates for a bigger room or another session) and those with room to grow.")}
+      ${gCard("green", "Patterns", "A day-and-time grid, fill by class type, how fast classes fill, and a spreadsheet export.")}
+    </div>
+
+    <h2>Reminders and notifications</h2>
+    <p>Push notifications on phones, with email as a fallback.</p>
+    ${gWhen([
+      ["When booking opens", "Booked, waitlisted or missed. Or, for people who book themselves, a reminder that it's open."],
+      ["7 PM the night before", `Email of tomorrow's classes, each with "Can't make it." On by default.`],
+      ["5 AM the day of", "Optional email with today's classes and the coach's note; on Sundays, a look back at the week."],
+      ["30 minutes before", `A reminder with "Can't make it," the last good chance to free a spot.`],
+      ["As things happen", "A class moves or is cancelled, a spot opens in the line, a badge is earned, the monthly check-in."],
+    ])}
+
+    <h2>The AI coach, and badges</h2>
+    <p>Each member gets one short, encouraging note a day on My classes and in the morning email, written by Anthropic's Claude from their own classes. It notices streaks and badges and, at most about once a week, suggests a class with open spots. Badges and a weekly streak give people a reason to keep coming.</p>
+    <p>Admins can switch the coach off and see every note in one place, for a few cents a month. Claude never sees emails, and Anthropic doesn't train on it.</p>
+
+    <h2>Privacy and data</h2>
+    <div class="guide-cards">
+      ${gCard("green", "Minimal data", "Email, name on the class schedule, classes picked and booked, and notification settings. Nothing else.")}
+      ${gCard("blue", "Nothing sensitive", "No passwords (the schedule signs in by email), no payment details, no ads or tracking.")}
+      ${gCard("purple", "Never sold or shared", "Used only to run ClassClaim. Members can ask to have their data deleted at any time.")}
+    </div>
+
+    <h2>See it for yourself</h2>
+    <p>The demo uses the real class schedule with pretend bookings: <a href="?demo">member demo</a> · <a href="?demo=admin">admin demo</a>.</p>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1823,6 +2005,7 @@ function App({ backend }) {
     };
   }, [menu]);
   const [support, setSupport] = useState(false);
+  const [about, setAbout] = useState(false);
   const [loginDlg, setLoginDlg] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
   const [notifyPrompt, setNotifyPrompt] = useState(false);
@@ -1964,7 +2147,9 @@ function App({ backend }) {
     removeCoachSkip: (k, label) => run(() => backend.removeCoachSkip(k.id), `${label} can be suggested again.`),
   };
 
-  if (route.name === "about") return html`<${AboutPage} signedIn=${!!session} />`;
+  if (route.name === "about") return ["members", "admins"].includes(route.arg)
+    ? html`<${GuidePage} which=${route.arg} signedIn=${!!session} />`
+    : html`<${AboutPage} signedIn=${!!session} />`;
   if (route.name === "email" && route.arg) return html`<${EmailAction} backend=${backend} token=${route.arg} signedIn=${!!session} />`;
   if (session === undefined && stalled) return html`<div class="loading"><div class="empty">ClassClaim is taking longer than usual to start.<br />
     <button class="btn btn-primary mt" onClick=${() => location.reload()}>Reload</button></div></div>`;
@@ -2018,7 +2203,7 @@ function App({ backend }) {
           <a class="menu-item" href="#/badges" onClick=${() => setMenu(false)}><span class="menu-emoji">🏅</span>Badges<span class="menu-hint">${data.badges.earnedCount} earned</span></a>
           <button class="menu-item" onClick=${() => { setMenu(false); setLoginDlg(true); }}><${Icon} name="user" />Monon schedule login<span class="menu-hint">${data.profile.supersaas_login || "Email"}</span></button>
           <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
-          <a class="menu-item" href="#/about" onClick=${() => setMenu(false)}><${Icon} name="info" />How it works & privacy</a>
+          <button class="menu-item" onClick=${() => { setMenu(false); setAbout(true); }}><${Icon} name="info" />About</button>
           ${CFG.venmoUser && data.settings?.show_support && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
           <button class="menu-item" onClick=${() => backend.signOut()}><${Icon} name="close" />${backend.mode === "demo" ? "Reset demo" : "Sign out"}</button>
           <p class="menu-note">${DISCLAIMER}</p>
@@ -2042,10 +2227,11 @@ function App({ backend }) {
     ${openSlot && html`<${ClassPanel} c=${data.classBySlot.get(openSlot)} data=${data} now=${now} busy=${busy}
         actions=${actions} onClose=${() => setOpenSlot(null)} />`}
     ${support && html`<${SupportDialog} onClose=${() => setSupport(false)} />`}
+    ${about && html`<${AboutDialog} onClose=${() => setAbout(false)} />`}
     ${loginDlg && html`<${MononLoginDialog} profile=${data.profile} backend=${backend} toast=${toast} onClose=${() => setLoginDlg(false)}
       onDone=${() => { setLoginDlg(false); setLinking(null); reload(); }} />`}
     ${installHelp && html`<${InstallDialog} onClose=${() => setInstallHelp(false)} />`}
-    ${notifyPrompt && !openSlot && !installHelp && !support && html`<${NotifyPrompt} push=${push} run=${run} busy=${busy}
+    ${notifyPrompt && !openSlot && !installHelp && !support && !about && html`<${NotifyPrompt} push=${push} run=${run} busy=${busy}
         onInstallHelp=${() => setInstallHelp(true)} onClose=${() => setNotifyPrompt(false)} />`}
     <${Toasts} toasts=${toasts} />`;
 }
