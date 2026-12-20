@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220l";
-import { computeBadges } from "./badges.js?v=20261220l";
+import { createBackend } from "./backend.js?v=20261220m";
+import { computeBadges } from "./badges.js?v=20261220m";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -118,6 +118,8 @@ const ICONS = {
   pause: "M9 5v14M15 5v14",
   chart: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   sparkle: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z",
+  tool: "M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z",
+  userPlus: "M10 12a4 4 0 100-8 4 4 0 000 8zM2 21a8 8 0 0116 0M19 8v6M16 11h6",
   heart: "M12 20.5s-7.5-4.6-9.3-9.4C1.4 7.6 3.6 4 7.2 4c2 0 3.6 1.1 4.8 2.8C13.2 5.1 14.8 4 16.8 4c3.6 0 5.8 3.6 4.5 7.1-1.8 4.8-9.3 9.4-9.3 9.4z",
 };
 
@@ -1367,23 +1369,62 @@ function InsightsView({ backend, now }) {
 // Requests (admin only) and inviting friends (everyone)
 
 // The numbers worth showing the Monon Center: what ClassClaim books, and what it gives back.
+// Admin home: one tile per area; each opens a card (a centered pop-up, or a bottom sheet on phones).
+function AdminTile({ icon, label, title, sub, tone = "", tag, foot, href, onClick, children }) {
+  const inner = html`
+    <span class="admin-tile-icon" aria-hidden="true"><${Icon} name=${icon} size=${18} /></span>
+    <span class="admin-tile-body">
+      <span class="admin-tile-label">${label}</span>
+      ${title && html`<span class="admin-tile-title">${title}</span>`}
+      ${children}
+      ${sub && html`<span class="admin-tile-sub">${sub}</span>`}
+      ${foot && html`<span class="admin-tile-foot">${foot}</span>`}
+    </span>
+    <span class="admin-tile-end">${tag}<${Icon} name="chevR" size=${16} /></span>`;
+  return href
+    ? html`<a class="admin-tile ${tone}" href=${href}>${inner}</a>`
+    : html`<button class="admin-tile ${tone}" onClick=${onClick} aria-haspopup="dialog">${inner}</button>`;
+}
+
+function AdminCard({ icon, title, sub, tone = "", onClose, children }) {
+  useModal(onClose);
+  return html`
+    <div class="scrim" onClick=${onClose}></div>
+    <div class="dialog coach-dialog admin-card ${tone}" role="dialog" aria-modal="true" aria-label=${title}>
+      <button class="icon-btn dialog-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
+      <div class="coach-head">
+        <span class="admin-tile-icon big" aria-hidden="true"><${Icon} name=${icon} size=${20} /></span>
+        <div><h2>${title}</h2>${sub && html`<span class="coach-date">${sub}</span>`}</div>
+      </div>
+      ${children}
+    </div>`;
+}
+
+const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
 function AdminStats({ backend }) {
   const [s, setS] = useState(null);
   const [err, setErr] = useState(null);
+  const [open, setOpen] = useState(false);
   useEffect(() => { backend.adminStats().then(setS).catch((e) => setErr(e.message)); }, []);
   if (err) return html`<p class="fine">Couldn't load the numbers: ${err}</p>`;
   if (!s) return null;
   const tile = (label, value, note) => html`<div class="stat"><span class="stat-label">${label}</span><b class="stat-value">${value}</b><span class="stat-note">${note}</span></div>`;
+  const num = (v, l) => html`<span class="admin-num"><b>${v}</b><span>${l}</span></span>`;
   return html`
-    <h2>Last 30 days</h2>
-    <div class="stats">
-      ${tile("Members", s.members, `${s.members_30} joined`)}
-      ${tile("Weekly auto-books", s.weekly, `held by ${s.weekly_people} ${s.weekly_people === 1 ? "member" : "members"}`)}
-      ${tile("Classes booked", s.booked_30, `${s.booked_all} all time`)}
-      ${tile("Spots given back", s.released_30, `${s.released_link_30} from a reminder or email · ${s.released_all} all time`)}
-      ${tile("Skipped before booking", s.skipped_30, `${s.skipped_all} all time`)}
-      ${tile("Paused at check-in", s.paused_30, `${s.paused_all} all time`)}
-    </div>`;
+    <${AdminTile} icon="clock" label="Last 30 days" onClick=${() => setOpen(true)}>
+      <span class="admin-nums">${num(s.members, "members")}${num(s.booked_30, "booked")}${num(s.released_30, "given back")}</span>
+    </${AdminTile}>
+    ${open && html`<${AdminCard} icon="clock" title="Last 30 days" sub="With all-time totals" onClose=${() => setOpen(false)}>
+      <div class="stats admin-card-stats">
+        ${tile("Members", s.members, `${s.members_30} joined`)}
+        ${tile("Weekly auto-books", s.weekly, `held by ${plural(s.weekly_people, "member")}`)}
+        ${tile("Classes booked", s.booked_30, `${s.booked_all} all time`)}
+        ${tile("Spots given back", s.released_30, `${s.released_link_30} from a reminder or email · ${s.released_all} all time`)}
+        ${tile("Skipped before booking", s.skipped_30, `${s.skipped_all} all time`)}
+        ${tile("Paused at check-in", s.paused_30, `${s.paused_all} all time`)}
+      </div>
+    </${AdminCard}>`}`;
 }
 
 // Popular class limits: the share of spots auto-book can use, the per-member weekly limit,
@@ -1391,6 +1432,7 @@ function AdminStats({ backend }) {
 function LimitsAdmin({ backend, run, busy }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
+  const [open, setOpen] = useState(false);
   const load = () => backend.adminLimits().then(setD).catch((e) => setErr(e.message));
   useEffect(() => { load(); }, []);
   if (err) return html`<p class="fine">Couldn't load popular class limits: ${err}</p>`;
@@ -1400,46 +1442,51 @@ function LimitsAdmin({ backend, run, busy }) {
   const shares = [...new Set([25, 33, 40, 50, 60, 75, d.share])].sort((a, b) => a - b);
   const perMember = [...new Set([2, 3, 4, 5, 6, 8, 10, d.weekly_limit])].sort((a, b) => a - b);
   return html`
-    <h2 class="mt">Popular class limits</h2>
-    <p class="lede">On these classes, only ${d.share}% of the spots can be auto-booked through ClassClaim (weekly and one-off together), so people who book by hand still have a fair shot. Other classes have no limit. When a class's weekly spots are taken, members can join a line and get the next one.</p>
-    <ul class="list list-compact">
-      <li>
-        <div class="list-main"><b>Share of spots for auto-book</b><span>On popular classes only. Lowering it never removes anyone's weekly auto-book; it just stops new ones until there's room.</span></div>
-        <select class="select-sm" disabled=${busy} value=${d.share}
-          onChange=${(e) => go(() => backend.setPopularShare(Number(e.target.value)), `Popular classes now allow ${e.target.value}% auto-book.`)}>
-          ${shares.map((v) => html`<option value=${v}>${v}%</option>`)}
-        </select>
-      </li>
-      <li>
-        <div class="list-main"><b>Weekly auto-books per member</b><span>For everyone except you and trusted members.</span></div>
-        <select class="select-sm" disabled=${busy} value=${d.weekly_limit}
-          onChange=${(e) => go(() => backend.setWeeklyLimit(Number(e.target.value)), `Members can now have ${e.target.value} weekly auto-books.`)}>
-          ${perMember.map((v) => html`<option value=${v}>${v}</option>`)}
-        </select>
-      </li>
-    </ul>
-    <h3 class="sub-head">Limited classes</h3>
-    ${d.limited.length === 0 && html`<div class="empty">No classes are limited.</div>`}
-    <ul class="list list-compact">
-      ${d.limited.map((x) => html`
-        <li key=${x.n + x.w + x.t}>
-          <div class="list-main"><b>${x.n}</b><span>${when(x)}</span>
-            <span class="fine">${x.room ? `${x.room.weekly} of ${x.room.cap} weekly spots taken${x.room.held ? ` · ${x.room.held} held for someone` : ""}` : ""}${x.line ? ` · ${x.line} in line` : ""}</span></div>
-          <button class="btn btn-ghost btn-sm" disabled=${busy}
-            onClick=${() => confirm(`Remove the limit on ${x.n} (${when(x)})?${x.line ? " The line for it will be cleared." : ""}`) && go(() => backend.setClassLimit(x.n, x.w, x.t, false), `${x.n} is no longer limited.`)}>Remove</button>
-        </li>`)}
-    </ul>
-    <h3 class="sub-head">Suggested</h3>
-    <p class="fine">Classes that filled within about an hour of booking opening at least half the times it was measured (last 6 weeks). You can also limit any class from its details.</p>
-    ${d.suggested.length === 0 && html`<div class="empty">No other classes fill that fast yet. Suggestions appear as fill-speed data builds up.</div>`}
-    <ul class="list list-compact">
-      ${d.suggested.map((x) => html`
-        <li key=${x.n + x.w + x.t}>
-          <div class="list-main"><b>${x.n}</b><span>${when(x)} · ${x.cap} spots</span>
-            <span class="fine">Filled within an hour ${x.fast} of ${x.measured} ${x.measured === 1 ? "time" : "times"} measured</span></div>
-          <button class="btn btn-soft btn-sm" disabled=${busy} onClick=${() => go(() => backend.setClassLimit(x.n, x.w, x.t, true), `${x.n} is now limited.`)}>Limit</button>
-        </li>`)}
-    </ul>`;
+    <${AdminTile} icon="bolt" label="Popular class limits" onClick=${() => setOpen(true)}
+      title=${d.limited.length ? `${plural(d.limited.length, "class", "classes")} limited` : "No classes limited"}
+      sub=${`${d.share}% of spots for auto-book · ${d.weekly_limit} weekly per member`}
+      foot=${d.suggested.length > 0 && html`<span class="coach-tag warn">${d.suggested.length} suggested to limit</span>`} />
+    ${open && html`<${AdminCard} icon="bolt" title="Popular class limits" sub="Keeps fast-filling classes fair" onClose=${() => setOpen(false)}>
+      <p class="lede">On these classes, only ${d.share}% of the spots can be auto-booked through ClassClaim (weekly and one-off together), so people who book by hand still have a fair shot. Other classes have no limit. When a class's weekly spots are taken, members can join a line and get the next one.</p>
+      <ul class="list list-compact">
+        <li>
+          <div class="list-main"><b>Share of spots for auto-book</b><span>On popular classes only. Lowering it never removes anyone's weekly auto-book; it just stops new ones until there's room.</span></div>
+          <select class="select-sm" disabled=${busy} value=${d.share}
+            onChange=${(e) => go(() => backend.setPopularShare(Number(e.target.value)), `Popular classes now allow ${e.target.value}% auto-book.`)}>
+            ${shares.map((v) => html`<option value=${v}>${v}%</option>`)}
+          </select>
+        </li>
+        <li>
+          <div class="list-main"><b>Weekly auto-books per member</b><span>For everyone except you and trusted members.</span></div>
+          <select class="select-sm" disabled=${busy} value=${d.weekly_limit}
+            onChange=${(e) => go(() => backend.setWeeklyLimit(Number(e.target.value)), `Members can now have ${e.target.value} weekly auto-books.`)}>
+            ${perMember.map((v) => html`<option value=${v}>${v}</option>`)}
+          </select>
+        </li>
+      </ul>
+      <h3 class="sub-head">Limited classes</h3>
+      ${d.limited.length === 0 && html`<div class="empty">No classes are limited.</div>`}
+      <ul class="list list-compact">
+        ${d.limited.map((x) => html`
+          <li key=${x.n + x.w + x.t}>
+            <div class="list-main"><b>${x.n}</b><span>${when(x)}</span>
+              <span class="fine">${x.room ? `${x.room.weekly} of ${x.room.cap} weekly spots taken${x.room.held ? ` · ${x.room.held} held for someone` : ""}` : ""}${x.line ? ` · ${x.line} in line` : ""}</span></div>
+            <button class="btn btn-ghost btn-sm" disabled=${busy}
+              onClick=${() => confirm(`Remove the limit on ${x.n} (${when(x)})?${x.line ? " The line for it will be cleared." : ""}`) && go(() => backend.setClassLimit(x.n, x.w, x.t, false), `${x.n} is no longer limited.`)}>Remove</button>
+          </li>`)}
+      </ul>
+      <h3 class="sub-head">Suggested</h3>
+      <p class="fine">Classes that filled within about an hour of booking opening at least half the times it was measured (last 6 weeks). You can also limit any class from its details.</p>
+      ${d.suggested.length === 0 && html`<div class="empty">No other classes fill that fast yet. Suggestions appear as fill-speed data builds up.</div>`}
+      <ul class="list list-compact">
+        ${d.suggested.map((x) => html`
+          <li key=${x.n + x.w + x.t}>
+            <div class="list-main"><b>${x.n}</b><span>${when(x)} · ${x.cap} spots</span>
+              <span class="fine">Filled within an hour ${x.fast} of ${x.measured} ${x.measured === 1 ? "time" : "times"} measured</span></div>
+            <button class="btn btn-soft btn-sm" disabled=${busy} onClick=${() => go(() => backend.setClassLimit(x.n, x.w, x.t, true), `${x.n} is now limited.`)}>Limit</button>
+          </li>`)}
+      </ul>
+    </${AdminCard}>`}`;
 }
 
 // Admin: what the coach told each member today, and about what it costs this month.
@@ -1451,83 +1498,80 @@ function AdminCoach({ backend }) {
   if (err) return html`<p class="fine">Couldn't load the coach: ${err}</p>`;
   if (!c) return null;
   const withLine = c.members.filter((m) => m.line);
-  const shown = open ? withLine : withLine.slice(0, 4);
+  const cost = "$" + c.month.cost.toFixed(2);
   return html`
-    <h2 class="mt">Coach today</h2>
-    <p class="lede">About ${"$" + c.month.cost.toFixed(2)} so far this month (${c.month.runs} line${c.month.runs === 1 ? "" : "s"} written).</p>
-    <ul class="list coach-admin">
-      ${shown.map((m) => html`<li key=${m.name}><div class="list-main">
-        <b>${m.name}</b>
-        <span class="coach-admin-line">${m.line}${m.more ? " " + m.more : ""}</span>
-        ${m.heads_up && html`<span class="fine">Heads-up: ${m.heads_up}</span>`}
-        ${m.suggestion && html`<span class="fine">Suggestion: ${m.suggestion}</span>`}
-        <span class="fine">Written ${ago(m.generated_at)}</span></div></li>`)}
-    </ul>
-    ${withLine.length > 4 && html`<button class="coach-link" onClick=${() => setOpen(!open)}>${open ? "Show fewer" : `Show all ${withLine.length}`}</button>`}`;
+    <${AdminTile} icon="sparkle" tone="blue" label="Coach today" onClick=${() => setOpen(true)}
+      title=${`${plural(withLine.length, "note")} written today`}
+      sub=${`About ${cost} so far this month`} />
+    ${open && html`<${AdminCard} icon="sparkle" tone="blue" title="Coach today" sub=${`About ${cost} this month · ${plural(c.month.runs, "line")} written`} onClose=${() => setOpen(false)}>
+      ${withLine.length === 0 && html`<div class="empty">No notes yet today.</div>`}
+      <ul class="list coach-admin">
+        ${withLine.map((m) => html`<li key=${m.name}><div class="list-main">
+          <b>${m.name}</b>
+          <span class="coach-admin-line">${m.line}${m.more ? " " + m.more : ""}</span>
+          ${m.heads_up && html`<span class="fine">Heads-up: ${m.heads_up}</span>`}
+          ${m.suggestion && html`<span class="fine">Suggestion: ${m.suggestion}</span>`}
+          <span class="fine">Written ${ago(m.generated_at)}</span></div></li>`)}
+      </ul>
+    </${AdminCard}>`}`;
 }
 
-function AdminSettings({ backend, settings, run, busy }) {
+// Less-used switches and the test sends.
+function AdminTools({ backend, settings, run, busy }) {
+  const [open, setOpen] = useState(false);
   const live = backend.mode !== "demo";
+  const coachOn = settings?.coach_enabled !== false;
   return html`
-    <div class="admin-settings">
-      <a class="ins-card" href="#/insights">
-        <span class="ins-card-icon"><${Icon} name="chart" size=${20} /></span>
-        <span class="list-main"><b>Class insights</b><span>How full classes get, the most and least popular, busiest days and times. Something to show the Monon Center.</span></span>
-        <span class="ins-card-go">›</span>
-      </a>
-      <${AdminStats} backend=${backend} />
-      <h2>Settings</h2>
+    <${AdminTile} icon="tool" label="Tools and tests" onClick=${() => setOpen(true)}
+      title="Switches and test sends"
+      sub=${`Coach ${coachOn ? "on" : "off"} · Support item ${settings?.show_support ? "showing" : "hidden"}`} />
+    ${open && html`<${AdminCard} icon="tool" title="Tools and tests" sub="Test sends go only to you" onClose=${() => setOpen(false)}>
       <ul class="list list-compact">
-        <li class=${settings?.booking_paused ? "is-alert" : ""}>
-          <div class="list-main"><b>Pause all booking</b><span>Emergency stop: ClassClaim stops contacting the class site (no booking, syncing or cancelling) and members see a notice. Scheduled classes wait until you turn it back off.</span></div>
-          <label class="switch"><input type="checkbox" checked=${!!settings?.booking_paused} disabled=${busy}
-            onChange=${(e) => (!e.target.checked || confirm("Pause all booking for everyone?")) ? run(() => backend.setBookingPaused(e.target.checked), e.target.checked ? "All booking is paused." : "Booking is back on.") : (e.target.checked = false)} /><span></span></label>
-        </li>
-        <li>
-          <div class="list-main"><b>Show "Support ClassClaim"</b><span>Adds the Venmo support item to everyone's account menu.</span></div>
-          <label class="switch"><input type="checkbox" checked=${!!settings?.show_support} disabled=${busy}
-            onChange=${(e) => run(() => backend.setShowSupport(e.target.checked), e.target.checked ? "Support item is now showing." : "Support item hidden.")} /><span></span></label>
-        </li>
-        <li>
-          <div class="list-main"><b>AI coach</b><span>Gives each member a short personal note a day on My classes and in the morning email, written by Claude Haiku from their classes. Costs a few cents a month.</span></div>
-          <label class="switch"><input type="checkbox" checked=${settings?.coach_enabled !== false} disabled=${busy}
-            onChange=${(e) => run(() => backend.setCoachEnabled(e.target.checked), e.target.checked ? "The coach is on." : "The coach is off.")} /><span></span></label>
-        </li>
-        <li>
-          <div class="list-main"><b>Test notification</b><span>Sends a sample 30-minute reminder for your next class to each device you turned notifications on for.</span></div>
-          <div class="request-actions">
-            <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.pushTest(), (r) => r.sample ? `Sample reminder for ${r.sample} sent.` : "Test notification sent.")}>Send</button>
-          </div>
-        </li>
-        <li>
-          <div class="list-main"><b>Test streak saver</b><span>On Saturdays at 7 AM, members one class short of keeping a streak of 2+ weeks get one notification naming a class with room that day. This sends you a sample now.</span></div>
-          <div class="request-actions">
-            <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.streakTest(), (r) => r.sent ? `Sample sent, using ${r.class}.` : "No device took it. Turn on notifications first.")}>Send</button>
-          </div>
-        </li>
-        <li>
-          <div class="list-main"><b>Test "booking is open" reminder</b><span>Sends you the reminder for the next class to open: a notification, or an email if no device takes it.</span></div>
-          <div class="request-actions">
-            <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.openReminderTest(), (r) => `Test reminder for ${r.class} sent by ${r.via}.`)}>Send</button>
-          </div>
-        </li>
-        ${CFG.emailNotices && html`<li>
-          <div class="list-main"><b>Test emails</b><span>Send yourself today's morning or tomorrow's evening summary, or the monthly check-in, now.</span></div>
-          <div class="request-actions">
-            <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.sendTestDigest("morning"), (r) => `Morning test sent to ${r.to}.`)}>Morning</button>
-            <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.sendTestDigest("evening"), (r) => `Evening test sent to ${r.to}.`)}>Evening</button>
-            <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.sendTestDigest("checkin"), (r) => `Check-in test sent to ${r.to}.`)}>Check-in</button>
-          </div>
-        </li>`}
-      </ul>
-      <${LimitsAdmin} backend=${backend} run=${run} busy=${busy} />
-    </div>`;
+          <li>
+            <div class="list-main"><b>Show "Support ClassClaim"</b><span>Adds the Venmo support item to everyone's account menu.</span></div>
+            <label class="switch"><input type="checkbox" checked=${!!settings?.show_support} disabled=${busy}
+              onChange=${(e) => run(() => backend.setShowSupport(e.target.checked), e.target.checked ? "Support item is now showing." : "Support item hidden.")} /><span></span></label>
+          </li>
+          <li>
+            <div class="list-main"><b>AI coach</b><span>Gives each member a short personal note a day on My classes and in the morning email, written by Claude Haiku from their classes. Costs a few cents a month.</span></div>
+            <label class="switch"><input type="checkbox" checked=${settings?.coach_enabled !== false} disabled=${busy}
+              onChange=${(e) => run(() => backend.setCoachEnabled(e.target.checked), e.target.checked ? "The coach is on." : "The coach is off.")} /><span></span></label>
+          </li>
+          <li>
+            <div class="list-main"><b>Test notification</b><span>Sends a sample 30-minute reminder for your next class to each device you turned notifications on for.</span></div>
+            <div class="request-actions">
+              <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.pushTest(), (r) => r.sample ? `Sample reminder for ${r.sample} sent.` : "Test notification sent.")}>Send</button>
+            </div>
+          </li>
+          <li>
+            <div class="list-main"><b>Test streak saver</b><span>On Saturdays at 7 AM, members one class short of keeping a streak of 2+ weeks get one notification naming a class with room that day. This sends you a sample now.</span></div>
+            <div class="request-actions">
+              <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.streakTest(), (r) => r.sent ? `Sample sent, using ${r.class}.` : "No device took it. Turn on notifications first.")}>Send</button>
+            </div>
+          </li>
+          <li>
+            <div class="list-main"><b>Test "booking is open" reminder</b><span>Sends you the reminder for the next class to open: a notification, or an email if no device takes it.</span></div>
+            <div class="request-actions">
+              <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.openReminderTest(), (r) => `Test reminder for ${r.class} sent by ${r.via}.`)}>Send</button>
+            </div>
+          </li>
+          ${CFG.emailNotices && html`<li class="stack">
+            <div class="list-main"><b>Test emails</b><span>Send yourself today's morning or tomorrow's evening summary, or the monthly check-in, now.</span></div>
+            <div class="request-actions">
+              <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.sendTestDigest("morning"), (r) => `Morning test sent to ${r.to}.`)}>Morning</button>
+              <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.sendTestDigest("evening"), (r) => `Evening test sent to ${r.to}.`)}>Evening</button>
+              <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.sendTestDigest("checkin"), (r) => `Check-in test sent to ${r.to}.`)}>Check-in</button>
+            </div>
+          </li>`}
+        </ul>
+    </${AdminCard}>`}`;
 }
 
 function RequestsView({ backend, toast, onChange, settings, run, busy }) {
   const [list, setList] = useState(null);
   const [members, setMembers] = useState([]);
   const [busyId, setBusyId] = useState(null);
+  const [open, setOpen] = useState(null); // "approvals" | "members"
   const reload = () => Promise.all([backend.listAccessRequests(), backend.listMembers()])
     .then(([r, m]) => { setList(r); setMembers(m); onChange?.(); })
     .catch((e) => toast(e.message, "bad"));
@@ -1546,52 +1590,72 @@ function RequestsView({ backend, toast, onChange, settings, run, busy }) {
   if (!list) return html`<div class="loading"><div class="spinner"></div></div>`;
   const pending = list.filter((r) => r.status === "pending");
   const decided = list.filter((r) => r.status !== "pending" && r.decided_by).slice(0, 15);
+  const names = pending.slice(0, 3).map((r) => r.full_name || r.email).join(", ") + (pending.length > 3 ? `, and ${pending.length - 3} more` : "");
+  const trusted = members.filter((m) => m.trusted && !m.is_admin).length;
+  const close = () => setOpen(null);
   return html`
-    <section class="admin">
-      <div class="plan-col">
-        <${AdminSettings} backend=${backend} settings=${settings} run=${run} busy=${busy} />
-        ${settings?.coach_enabled !== false && html`<${AdminCoach} backend=${backend} />`}
-        <h2 class="mt">Waiting for approval</h2>
-        <p class="lede">These people entered their email and were found on the Monon class site. Approving emails them a sign-in link.</p>
-        ${pending.length === 0 && html`<div class="empty">No one is waiting right now.</div>`}
-        <ul class="list">
-          ${pending.map((r) => html`
-            <li key=${r.id} class="request">
-              <div class="avatar">${(r.full_name || r.email)[0].toUpperCase()}</div>
-              <div class="list-main"><b>${r.full_name || "Name not found"}</b><span>${r.email}</span>${r.supersaas_login && html`<span>Monon username: ${r.supersaas_login}</span>`}<span class="fine">Asked ${ago(r.created_at)}</span></div>
-              <div class="request-actions">
-                <button class="btn btn-primary btn-sm" disabled=${busyId === r.id} onClick=${() => decide(r, true)}><${Icon} name="check" size=${14} />Approve</button>
-                <button class="btn btn-ghost btn-sm" disabled=${busyId === r.id} onClick=${() => decide(r, false)}>Reject</button>
-              </div>
-            </li>`)}
+    <section class="admin admin-home">
+      <${AdminTile} icon="userPlus" tone=${pending.length ? "warm" : "quiet"} label="Waiting for approval" onClick=${() => setOpen("approvals")}
+        title=${pending.length ? `${plural(pending.length, "person", "people")} waiting` : "No one waiting"}
+        sub=${pending.length ? names : decided.length ? "See who was recently approved or rejected" : "New requests show up here"} />
+      <ul class="list list-compact admin-pause">
+          <li class=${settings?.booking_paused ? "is-alert" : ""}>
+            <div class="list-main"><b>Pause all booking</b><span>Emergency stop: ClassClaim stops contacting the class site (no booking, syncing or cancelling) and members see a notice. Scheduled classes wait until you turn it back off.</span></div>
+            <label class="switch"><input type="checkbox" checked=${!!settings?.booking_paused} disabled=${busy}
+              onChange=${(e) => (!e.target.checked || confirm("Pause all booking for everyone?")) ? run(() => backend.setBookingPaused(e.target.checked), e.target.checked ? "All booking is paused." : "Booking is back on.") : (e.target.checked = false)} /><span></span></label>
+          </li>
         </ul>
-        ${decided.length > 0 && html`
-          <h2 class="mt">Recently decided</h2>
-          <ul class="list list-compact">
-            ${decided.map((r) => html`
-              <li key=${r.id}>
-                <div class="list-main"><b>${r.full_name || r.email}</b><span>${r.email}</span></div>
-                <div class="list-status">
-                  <span class="pill ${r.status === "approved" ? "pill-good" : "pill-muted"}">${r.status === "approved" ? "Approved" : "Rejected"}</span>
-                  ${r.status === "rejected" && html`<button class="btn btn-ghost btn-sm" disabled=${busyId === r.id} onClick=${() => decide(r, true)}>Approve anyway</button>`}
+      <div class="admin-tiles">
+        <${AdminTile} icon="chart" label="Class insights" href="#/insights"
+          title="How full classes get" sub="The most and least popular classes and the busiest times" />
+        <${AdminStats} backend=${backend} />
+        <${LimitsAdmin} backend=${backend} run=${run} busy=${busy} />
+        ${settings?.coach_enabled !== false && html`<${AdminCoach} backend=${backend} />`}
+        <${AdminTile} icon="user" label="Members" onClick=${() => setOpen("members")}
+          title=${plural(members.length, "member")} sub=${trusted ? `${trusted} trusted (skip the monthly check-in)` : "Mark trusted members here"} />
+        <${AdminTools} backend=${backend} settings=${settings} run=${run} busy=${busy} />
+      </div>
+
+      ${open === "approvals" && html`<${AdminCard} icon="userPlus" tone=${pending.length ? "warm" : ""} title="Waiting for approval" sub=${pending.length ? plural(pending.length, "person", "people") + " waiting" : "No one waiting"} onClose=${close}>
+        <p class="lede">These people entered their email and were found on the Monon class site. Approving emails them a sign-in link.</p>
+          ${pending.length === 0 && html`<div class="empty">No one is waiting right now.</div>`}
+          <ul class="list">
+            ${pending.map((r) => html`
+              <li key=${r.id} class="request">
+                <div class="avatar">${(r.full_name || r.email)[0].toUpperCase()}</div>
+                <div class="list-main"><b>${r.full_name || "Name not found"}</b><span>${r.email}</span>${r.supersaas_login && html`<span>Monon username: ${r.supersaas_login}</span>`}<span class="fine">Asked ${ago(r.created_at)}</span></div>
+                <div class="request-actions">
+                  <button class="btn btn-primary btn-sm" disabled=${busyId === r.id} onClick=${() => decide(r, true)}><${Icon} name="check" size=${14} />Approve</button>
+                  <button class="btn btn-ghost btn-sm" disabled=${busyId === r.id} onClick=${() => decide(r, false)}>Reject</button>
                 </div>
               </li>`)}
-          </ul>`}
-      </div>
-      <div class="plan-col">
-        <h2>Members</h2>
-        <ul class="list list-compact">
-          ${members.map((m) => html`
-            <li key=${m.id}>
-              <div class="avatar">${(m.full_name || m.email)[0].toUpperCase()}</div>
-              <div class="list-main"><b>${m.full_name || "Not linked yet"}${m.is_admin && html` <span class="pill pill-info">Admin</span>`}</b><span>${m.email}</span>${m.supersaas_login && html`<span>Monon username: ${m.supersaas_login}</span>`}</div>
-              <div class="list-status fine">${m.linked_at ? `active ${ago(m.linked_at)}` : "hasn't signed in yet"}</div>
-              ${!m.is_admin && html`<label class="trusted-toggle" title="Trusted members skip the monthly check-in">Trusted
-                <span class="switch sm"><input type="checkbox" checked=${!!m.trusted} disabled=${busy}
-                  onChange=${(e) => run(() => backend.setTrusted(m.id, e.target.checked).then(reload), e.target.checked ? `${m.full_name || m.email} won't need monthly check-ins.` : `${m.full_name || m.email} will do monthly check-ins again.`)} /><span></span></span></label>`}
-            </li>`)}
-        </ul>
-      </div>
+          </ul>
+          ${decided.length > 0 && html`
+            <h3 class="sub-head">Recently decided</h3>
+            <ul class="list list-compact">
+              ${decided.map((r) => html`
+                <li key=${r.id}>
+                  <div class="list-main"><b>${r.full_name || r.email}</b><span>${r.email}</span></div>
+                  <div class="list-status">
+                    <span class="pill ${r.status === "approved" ? "pill-good" : "pill-muted"}">${r.status === "approved" ? "Approved" : "Rejected"}</span>
+                    ${r.status === "rejected" && html`<button class="btn btn-ghost btn-sm" disabled=${busyId === r.id} onClick=${() => decide(r, true)}>Approve anyway</button>`}
+                  </div>
+                </li>`)}
+            </ul>`}
+      </${AdminCard}>`}
+      ${open === "members" && html`<${AdminCard} icon="user" title="Members" sub=${plural(members.length, "member")} onClose=${close}>
+          <ul class="list list-compact">
+            ${members.map((m) => html`
+              <li key=${m.id}>
+                <div class="avatar">${(m.full_name || m.email)[0].toUpperCase()}</div>
+                <div class="list-main"><b>${m.full_name || "Not linked yet"}${m.is_admin && html` <span class="pill pill-info">Admin</span>`}</b><span>${m.email}</span>${m.supersaas_login && html`<span>Monon username: ${m.supersaas_login}</span>`}</div>
+                <div class="list-status fine">${m.linked_at ? `active ${ago(m.linked_at)}` : "hasn't signed in yet"}</div>
+                ${!m.is_admin && html`<label class="trusted-toggle" title="Trusted members skip the monthly check-in">Trusted
+                  <span class="switch sm"><input type="checkbox" checked=${!!m.trusted} disabled=${busy}
+                    onChange=${(e) => run(() => backend.setTrusted(m.id, e.target.checked).then(reload), e.target.checked ? `${m.full_name || m.email} won't need monthly check-ins.` : `${m.full_name || m.email} will do monthly check-ins again.`)} /><span></span></span></label>`}
+              </li>`)}
+          </ul>
+        </${AdminCard}>`}
     </section>`;
 }
 
