@@ -137,6 +137,7 @@ export async function createBackend(cfg) {
     pushSubscribe: (subscription, device, quiet = false) => call("push_subscribe", { subscription, device, quiet }),
     pushUnsubscribe: (endpoint) => call("push_unsubscribe", { endpoint }),
     pushTest: () => call("push_test"),
+    streakTest: () => call("streak_test"),
     requestClass: (slot_id, join_waitlist) => call("request", { slot_id, join_waitlist }),
     cancelClass: (slot_id) => call("cancel", { slot_id }),
     setRequestStatus: (id, status) => q(sb.from("requests").update({ status }).eq("id", id)),
@@ -528,6 +529,7 @@ function createDemoBackend() {
     async setConfirmEmail(_id, value) { data.profile.confirm_email = value; },
     async emailPeek() { throw new Error("Email links don't work in the demo."); },
     async pushTest() { throw new Error("Notifications don't work in the demo."); },
+    async streakTest() { throw new Error("Notifications don't work in the demo."); },
     async listAccessRequests() { return clone(data.access); },
     async decideRequest(id, approve) {
       const r = data.access.find((r) => r.id === id);

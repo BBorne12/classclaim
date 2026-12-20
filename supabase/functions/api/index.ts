@@ -518,7 +518,99 @@ async function digest() {
   const badges = await badgeCheck().catch((e) => { console.error("badge check failed", e); return { error: String(e) }; });
   const limits = await offerLimitSpots().catch((e) => { console.error("limit offers failed", e); return { error: String(e) }; });
   const coached = await coach().catch((e) => { console.error("coach failed", e); return { error: String(e) }; });
-  return { checkin, badges, limits, coached, ...(await emailDigest()) };
+  const streakSaved = await streakSaver().catch((e) => { console.error("streak saver failed", e); return { error: String(e) }; });
+  return { checkin, badges, limits, coached, streakSaved, ...(await emailDigest()) };
+}
+
+// ---------------------------------------------------------------------------
+// Streak saver (0020): Saturday is the last day of a streak week. At 7 AM, members with a streak of
+// 2+ weeks who are exactly one class short (counting what they've booked) get one push naming a class
+// with room today. At most once a day; most weeks no one gets it.
+
+const STREAK_HOUR = 7;
+const STREAK_MIN = 2;
+
+type SaverClass = { slot_id: number; name: string; instructor: string | null; starts_at: string; capacity: number | null; booked: number | null;
+  weekday: number; local_time: string };
+
+// The class to point them to: room left, starts in an hour or more, booking open, not hidden by them,
+// preferring classes they've taken before.
+async function saverPick(userId: string, today: SaverClass[], taken: Set<string>) {
+  const [{ data: mine }, { data: skips }] = await Promise.all([
+    db.from("requests").select("slot_id").eq("user_id", userId).in("slot_id", today.length ? today.map((c) => c.slot_id) : [-1]),
+    db.from("coach_skips").select("kind,class_name,weekday,local_time").eq("user_id", userId),
+  ]);
+  const have = new Set((mine ?? []).map((r) => r.slot_id));
+  const hidden = (c: SaverClass) => (skips ?? []).some((k) => k.kind === "class"
+    ? (k.class_name ?? "").trim().toLowerCase() === c.name.trim().toLowerCase() : k.weekday === c.weekday && k.local_time === c.local_time);
+  const ok = today.filter((c) => !have.has(c.slot_id) && !hidden(c));
+  return ok.find((c) => taken.has(c.name.trim().toLowerCase())) ?? ok[0] ?? null;
+}
+
+function saverMessage(weeks: number, c: SaverClass) {
+  const left = (c.capacity ?? 0) - (c.booked ?? 0);
+  return {
+    title: `Keep your ${weeks}-week streak going`,
+    body: `One class today does it. ${c.name} at ${timeOnly(c.starts_at)}${c.instructor ? ` with ${c.instructor}` : ""} has ${left} spot${left === 1 ? "" : "s"} left.`,
+    url: `${APP_URL}#/schedule`,
+  };
+}
+
+async function saverClasses(now: Date) {
+  const { data, error } = await db.from("classes").select("slot_id,name,instructor,starts_at,capacity,booked,weekday,local_time")
+    .eq("local_date", localDay(0)).is("removed_at", null).lte("opens_at", now.toISOString())
+    .gt("starts_at", new Date(now.getTime() + 60 * 60e3).toISOString()).order("starts_at");
+  if (error) throw error;
+  return ((data ?? []) as SaverClass[]).filter((c) => (c.booked ?? 0) < (c.capacity ?? 0));
+}
+
+async function streakSaver() {
+  const now = new Date();
+  const parts = localParts(now);
+  const saturday = new Date(`${localDay(0)}T12:00:00Z`).getUTCDay() === 6;
+  if (!saturday || Number(parts.hour) !== STREAK_HOUR) return { skipped: `only Saturdays at ${STREAK_HOUR}:00` };
+  const today = localDay(0);
+  const classes = await saverClasses(now);
+  if (!classes.length) return { sent: 0, note: "no classes with room today" };
+  const { data: subs } = await db.from("push_subscriptions").select("user_id");
+  const ids = [...new Set((subs ?? []).map((x) => x.user_id))];
+  const { data: people } = await db.from("profiles").select("id,last_streak_push_on").in("id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]);
+  let sent = 0, checked = 0;
+  for (const p of people ?? []) {
+    if (p.last_streak_push_on && p.last_streak_push_on >= today) continue;
+    checked++;
+    try {
+      const { data: history } = await db.rpc("class_history_for", { uid: p.id });
+      const { streak } = computeBadges(history ?? [], { now, formats: BADGE_FORMATS }) as
+        { streak: { current: number; goal: number; thisWeek: number; plannedThisWeek: number; safe: boolean } };
+      if (streak.current < STREAK_MIN || streak.safe || streak.goal - streak.thisWeek - streak.plannedThisWeek !== 1) continue;
+      const taken = new Set(((history ?? []) as { n: string }[]).map((h) => h.n.trim().toLowerCase()));
+      const c = await saverPick(p.id, classes, taken);
+      if (!c) continue;
+      await db.from("profiles").update({ last_streak_push_on: today }).eq("id", p.id);
+      if (await pushTo(p.id, { ...saverMessage(streak.current, c), tag: `streak-${today}` })) sent++;
+    } catch (e) {
+      console.error("streak saver failed for", p.id, e);
+    }
+  }
+  return { sent, checked };
+}
+
+// Admin: send yourself a sample streak saver now, using a real class from today (or the next one with room).
+async function streakTest(me: Profile & { is_admin?: boolean }) {
+  if (!me.is_admin) throw new HttpError(403, "Only the admin can send a test.");
+  const now = new Date();
+  let c: SaverClass | null = (await saverClasses(now))[0] ?? null;
+  if (!c) {
+    const { data } = await db.from("classes").select("slot_id,name,instructor,starts_at,capacity,booked,weekday,local_time")
+      .is("removed_at", null).gt("starts_at", now.toISOString()).order("starts_at").limit(1).maybeSingle();
+    c = data as SaverClass | null;
+  }
+  if (!c) throw new HttpError(404, "No upcoming class to use for the test.");
+  const { data: history } = await db.rpc("class_history_for", { uid: me.id });
+  const { streak } = computeBadges(history ?? [], { now, formats: BADGE_FORMATS }) as { streak: { current: number } };
+  const sent = await pushTo(me.id, { ...saverMessage(Math.max(streak.current, STREAK_MIN), c), tag: `streak-test-${Date.now()}` });
+  return { sent, class: c.name };
 }
 
 // ---------------------------------------------------------------------------
@@ -1747,6 +1839,8 @@ Deno.serve(async (req) => {
         return json(await pushUnsubscribe(me, body.endpoint));
       case "push_test":
         return json(await pushTest(me as Profile & { is_admin: boolean }));
+      case "streak_test":
+        return json(await streakTest(me as Profile & { is_admin?: boolean }));
       case "open_reminder_test": {
         if (!(me as { is_admin?: boolean }).is_admin) throw new HttpError(403, "Only the admin can send a test.");
         const { data: c } = await db.from("classes").select("slot_id,name,starts_at,opens_at,instructor,room").is("removed_at", null)

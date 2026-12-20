@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220c";
-import { computeBadges } from "./badges.js?v=20261220c";
+import { createBackend } from "./backend.js?v=20261220d";
+import { computeBadges } from "./badges.js?v=20261220d";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -1409,6 +1409,12 @@ function AdminSettings({ backend, settings, run, busy }) {
           <div class="list-main"><b>Test notification</b><span>Sends a sample 30-minute reminder for your next class to each device you turned notifications on for.</span></div>
           <div class="request-actions">
             <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.pushTest(), (r) => r.sample ? `Sample reminder for ${r.sample} sent.` : "Test notification sent.")}>Send</button>
+          </div>
+        </li>
+        <li>
+          <div class="list-main"><b>Test streak saver</b><span>On Saturdays at 7 AM, members one class short of keeping a streak of 2+ weeks get one notification naming a class with room that day. This sends you a sample now.</span></div>
+          <div class="request-actions">
+            <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.streakTest(), (r) => r.sent ? `Sample sent, using ${r.class}.` : "No device took it. Turn on notifications first.")}>Send</button>
           </div>
         </li>
         <li>
