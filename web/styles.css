@@ -619,13 +619,15 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .select-sm { height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 0.8438rem; flex: none; }
 
 /* AI coach (top of My classes) */
-.coach-line { margin: 2px 2px 16px; }
-.coach-hello { margin: 0; font-size: 1.125rem; font-weight: 700; line-height: 1.4; color: var(--text); }
+.coach-line { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.coach-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+.coach-title { font-size: 0.8125rem; font-weight: 700; color: var(--accent); }
+.coach-hello { margin: 0; font-size: 1.0625rem; font-weight: 700; line-height: 1.4; color: var(--text); }
 .coach-more { margin: 4px 0 0; font-size: 0.9375rem; line-height: 1.5; color: var(--text-2); }
 .coach-warn { color: var(--warn); }
 .coach-link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; text-decoration: underline; }
 .coach-quiet { font-weight: 500; color: var(--text-3); margin-left: 6px; }
-.coach-foot .coach-quiet { margin-left: 0; }
+.coach-top .coach-quiet { margin-left: 0; font-size: 0.8125rem; }
 .coach-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .coach-foot { margin: 6px 0 0; font-size: 0.75rem; color: var(--text-3); }
 .coach-settings { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }

@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220a";
-import { computeBadges } from "./badges.js?v=20261220a";
+import { createBackend } from "./backend.js?v=20261220b";
+import { computeBadges } from "./badges.js?v=20261220b";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -795,7 +795,10 @@ function CoachLine({ data, onOpen, actions, busy }) {
   };
   const toggle = (g) => setPicked(picked.includes(g) ? picked.filter((x) => x !== g) : [...picked, g]);
 
-  return html`<section class="coach-line" aria-label="From your coach">
+  return html`<section class="coach-line" aria-label="Your coach">
+    <div class="coach-top"><span class="coach-title">Your coach</span>
+      <button class="coach-link coach-quiet" aria-expanded=${settings}
+        onClick=${() => { setPicked(goals ?? []); setSettings(!settings); }}>${settings ? "Close" : "Settings"}</button></div>
     <p class="coach-hello">${n.line}</p>
     ${n.more && html`<p class="coach-more">${n.more}</p>`}
     ${n.heads_up && html`<p class="coach-more coach-warn">${n.heads_up}${warn && html` <button class="coach-link" onClick=${() => onOpen(warn.slot_id)}>See class</button>`}</p>`}
@@ -805,8 +808,7 @@ function CoachLine({ data, onOpen, actions, busy }) {
         <button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => notFor(pick, "time")}>Wrong time</button>
         <button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => notFor(pick, "class")}>Not my kind of class</button>
         <button class="coach-link coach-quiet" onClick=${() => setAsking(false)}>Cancel</button></div>`}`}
-    <p class="coach-foot">From your AI coach · <button class="coach-link coach-quiet" aria-expanded=${settings}
-      onClick=${() => { setPicked(goals ?? []); setSettings(!settings); }}>${settings ? "Close" : "Coach settings"}</button></p>
+    <p class="coach-foot">Written by AI from your classes.</p>
     ${settings && html`<div class="coach-settings">
       <p class="coach-sub">What are you after? It helps the coach pick classes now and then.</p>
       <div class="coach-chips">${COACH_GOALS.map((g) => html`<button class="chip ${picked.includes(g) ? "on" : ""}" aria-pressed=${picked.includes(g)} onClick=${() => toggle(g)}>${g}</button>`)}</div>
