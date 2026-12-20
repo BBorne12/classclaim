@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220j";
-import { computeBadges } from "./badges.js?v=20261220j";
+import { createBackend } from "./backend.js?v=20261220k";
+import { computeBadges } from "./badges.js?v=20261220k";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -870,17 +870,59 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
 
 // The weekly streak, shown above My classes. Links to the Badges page.
 function StreakChip({ b }) {
+  const [open, setOpen] = useState(false);
   if (!b || b.total === 0) return null;
   const { current, goal, thisWeek, plannedThisWeek, safe } = b.streak;
   const left = Math.max(0, goal - thisWeek);
   const note = safe ? "this week counts"
     : left <= plannedThisWeek ? `${left} more this week, and you're booked`
     : `${left} more this week ${current > 0 ? "to keep it going" : "to start one"}`;
-  return html`<a class="streak-chip" href="#/badges">
-    <span class="streak-flame ${current > 0 ? "" : "cold"}">🔥</span>
-    <span><b>${current > 0 ? `${current}-week streak` : "No streak yet"}</b><span class="fine">${note}</span></span>
-    <span class="streak-badges">${b.earnedCount} badge${b.earnedCount === 1 ? "" : "s"}<${Icon} name="chevR" size=${14} /></span>
-  </a>`;
+  return html`
+    <button class="streak-chip" onClick=${() => setOpen(true)} aria-haspopup="dialog">
+      <span class="streak-flame ${current > 0 ? "" : "cold"}">🔥</span>
+      <span><b>${current > 0 ? `${current}-week streak` : "No streak yet"}</b><span class="fine">${note}</span></span>
+      <span class="streak-badges">${b.earnedCount} badge${b.earnedCount === 1 ? "" : "s"}<${Icon} name="chevR" size=${14} /></span>
+    </button>
+    ${open && html`<${StreakDialog} b=${b} onClose=${() => setOpen(false)} />`}`;
+}
+
+// The streak, opened: this week's progress, the badges closest to earning, and the latest one earned.
+function StreakDialog({ b, onClose }) {
+  useModal(onClose);
+  const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
+  const go = (e) => {
+    e.preventDefault();
+    if (history.state?.ccModal) addEventListener("popstate", () => { location.hash = "#/badges"; }, { once: true });
+    else setTimeout(() => { location.hash = "#/badges"; });
+    onClose();
+  };
+  const close = b.badges.filter((x) => x.progress && x.progress.need > 0)
+    .sort((x, y) => (y.progress.have / y.progress.need) - (x.progress.have / x.progress.need)).slice(0, 3);
+  const latest = b.badges.filter((x) => x.earned && x.earnedOn).sort((x, y) => y.earnedOn.localeCompare(x.earnedOn))[0];
+  const when = (ymd) => ymdLabel(ymd, { month: "short", day: "numeric" });
+  return html`
+    <div class="scrim" onClick=${onClose}></div>
+    <div class="dialog coach-dialog streak-dialog" role="dialog" aria-modal="true" aria-labelledby="streak-title">
+      <button class="icon-btn dialog-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
+      <div class="coach-head">
+        <span class="streak-badge-icon ${current > 0 ? "" : "cold"}" aria-hidden="true">🔥</span>
+        <div><h2 id="streak-title">Your Streak</h2><span class="coach-date">Best so far: ${best} week${best === 1 ? "" : "s"}</span></div>
+      </div>
+      <p class="coach-big">${current > 0 ? `${current} week${current === 1 ? "" : "s"} in a row` : "Start a streak this week"}</p>
+      <div class="streak-week big">
+        <div class="streak-dots">${Array.from({ length: goal }, (_, i) => html`<i class=${i < thisWeek ? "on" : i < thisWeek + plannedThisWeek ? "planned" : ""}></i>`)}</div>
+        <span>${safe ? "This week counts. Nice!" : `${thisWeek} of ${goal} classes this week${plannedThisWeek ? `, ${plannedThisWeek} more booked` : ""}`}</span>
+      </div>
+      <p class="coach-text small">A streak is weeks in a row with at least ${goal} classes, Sunday to Saturday.</p>
+      ${close.length > 0 && html`<div class="coach-box streak-next"><div>
+        <span class="coach-box-label">Closest badges</span>
+        <ul class="mini-badges">${close.map((x) => html`<li key=${x.id}>
+          <span class="mini-emoji" aria-hidden="true">${x.emoji}</span>
+          <span class="mini-body"><b>${x.name}</b><${FillBar} value=${Math.min(1, x.progress.have / x.progress.need)} title="" /><span class="fine">${x.progress.text}</span></span>
+        </li>`)}</ul></div></div>`}
+      ${latest && html`<p class="streak-latest"><span aria-hidden="true">${latest.emoji}</span> Latest badge: <b>${latest.name}</b>, ${when(latest.earnedOn)}</p>`}
+      <a class="btn btn-primary btn-block" href="#/badges" onClick=${go}>See all ${b.badges.length} badges<${Icon} name="chevR" size=${16} /></a>
+    </div>`;
 }
 
 function BadgesView({ data }) {

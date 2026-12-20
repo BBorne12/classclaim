@@ -641,15 +641,22 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .dialog .form { margin-top: 6px; }
 
 /* Badges and the weekly streak */
-.streak-chip { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin: 0 0 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); text-decoration: none; }
-.streak-chip:hover { border-color: var(--accent); }
+.streak-chip {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 14px; margin: 0 0 14px; font: inherit; text-align: left; cursor: pointer; color: var(--text); text-decoration: none;
+  border: 1px solid color-mix(in srgb, var(--warm) 30%, var(--border)); border-radius: 14px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--warm) 12%, var(--surface)), var(--surface) 70%);
+  box-shadow: 0 1px 2px rgba(16, 24, 56, .05); transition: transform .12s, box-shadow .12s, border-color .12s;
+}
+.streak-chip:hover { border-color: color-mix(in srgb, var(--warm) 55%, var(--border)); box-shadow: 0 4px 14px rgba(16, 24, 56, .10); }
+.streak-chip:active { transform: scale(.99); }
+.streak-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .streak-chip > span:nth-child(2) { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
 .streak-chip b { font-size: 0.875rem; }
 .streak-badges { display: inline-flex; align-items: center; gap: 2px; font-size: 0.8125rem; font-weight: 600; color: var(--accent); white-space: nowrap; }
 .streak-flame { font-size: 1.375rem; line-height: 1; }
 .streak-flame.cold { filter: grayscale(1); opacity: .45; }
 .badges-page { max-width: 1100px; }
-.streak-card { padding: 16px 18px; margin: 0 0 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.streak-card { padding: 16px 18px; margin: 0 0 14px; border: 1px solid color-mix(in srgb, var(--warm) 30%, var(--border)); border-radius: 14px; background: linear-gradient(135deg, color-mix(in srgb, var(--warm) 12%, var(--surface)), var(--surface) 70%); }
 .streak-big { display: flex; align-items: baseline; gap: 8px; }
 .streak-big .streak-flame { font-size: 1.875rem; align-self: center; }
 .streak-big b { font-size: 2.125rem; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
@@ -700,6 +707,23 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .coach-tag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: var(--accent-soft); color: var(--accent); }
 .coach-tag.warn { background: color-mix(in srgb, var(--warn) 16%, var(--surface)); color: var(--warn); }
 .coach-open { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-size: 0.875rem; font-weight: 600; color: var(--accent); }
+:root { --warm: #f08c00; }
+.coach-dialog { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 9%, var(--surface)), var(--surface) 45%); }
+.streak-dialog { background: linear-gradient(160deg, color-mix(in srgb, var(--warm) 11%, var(--surface)), var(--surface) 45%); }
+.streak-badge-icon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 999px; font-size: 1.5rem; background: color-mix(in srgb, var(--warm) 18%, var(--surface)); }
+.streak-badge-icon.cold { filter: grayscale(1); opacity: .6; }
+.streak-week.big { margin: 0 0 8px; font-size: 1rem; color: var(--text-2); }
+.streak-week.big .streak-dots i { width: 18px; height: 18px; }
+.dialog p.coach-text.small { font-size: 0.9375rem; margin-bottom: 14px; }
+.streak-dialog .coach-box { background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
+.mini-badges { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.mini-badges li { display: flex; gap: 10px; align-items: center; }
+.mini-emoji { flex: none; width: 36px; height: 36px; display: grid; place-items: center; font-size: 1.25rem; border-radius: 50%; background: var(--surface); }
+.mini-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.mini-body b { font-size: 0.9375rem; color: var(--text); }
+.mini-body .fillbar { width: 100%; }
+.dialog p.streak-latest { margin: 0 0 14px; font-size: 0.9375rem; color: var(--text-2); }
+.streak-dialog .btn-block { display: flex; justify-content: center; align-items: center; gap: 4px; text-decoration: none; }
 .coach-dialog { width: min(480px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow-y: auto; padding: 24px 24px 18px; }
 .coach-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding-right: 36px; }
 .coach-head h2 { margin: 0; font-size: 1.25rem; }
