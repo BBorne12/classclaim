@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220r";
-import { computeBadges } from "./badges.js?v=20261220r";
+import { createBackend } from "./backend.js?v=20261220s";
+import { computeBadges } from "./badges.js?v=20261220s";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -612,11 +612,34 @@ function weeklyNote(c, lim, now) {
   return `Popular class: all ${cap} weekly AutoBook spots are taken. Get notified when one opens.`;
 }
 
+// Whether the stick figure comes out this time: about one class in five, and never more than
+// eight in a row without him. Adding ?mascot to the address brings him every time.
+function mascotTurn() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
+  if (/[?&]mascot\b/.test(location.search)) return true;
+  try {
+    const miss = Number(localStorage.getItem("cc.mascotMiss")) || 0;
+    const go = miss >= 8 || Math.random() < 0.2;
+    localStorage.setItem("cc.mascotMiss", go ? "0" : String(miss + 1));
+    return go;
+  } catch { return Math.random() < 0.2; }
+}
+
 function ClassPanel({ c, data, now, busy, actions, onClose }) {
   const [waitlist, setWaitlist] = useState(true);
   const sheet = useRef(null);
   useModal(onClose);
   useSwipeToClose(sheet, onClose);
+  // Now and then the stick figure runs out onto the AutoBook box and does a workout that fits the class.
+  const stage = useRef(null);
+  useEffect(() => {
+    if (!c || !stage.current || !mascotTurn()) return;
+    let off = null, gone = false;
+    const wait = setTimeout(() => import("./mascot.js?v=20261220s")
+      .then((m) => { if (!gone && stage.current) off = m.cameo(stage.current, new URLSearchParams(location.search).get("mascot") || m.mascotKind(c.name, c.format)); })
+      .catch(() => {}), 650);
+    return () => { gone = true; clearTimeout(wait); off?.(); };
+  }, [c?.slot_id]);
   if (!c) return null;
   const req = data.reqBySlot.get(c.slot_id);
   const rule = data.ruleByKey.get(ruleKey(c.name, c.weekday, c.local_time));
@@ -694,6 +717,7 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
       <div class="panel-actions">${action}</div>
 
       ${state !== "removed" && html`
+        <div class="mascot-stage" ref=${stage}></div>
         <div class="weekly">
           <div>
             <b><${Icon} name="repeat" /> Every ${DAYS[c.weekday]} at ${hhmmLabel(c.local_time)}</b>
@@ -908,7 +932,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261220r").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261220s").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
