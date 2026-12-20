@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261219d";
-import { computeBadges } from "./badges.js?v=20261219d";
+import { createBackend } from "./backend.js?v=20261219e";
+import { computeBadges } from "./badges.js?v=20261219e";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -772,6 +772,52 @@ const aheadText = (n) => n === 0 ? "You're the first ClassClaim member on this w
   : `${n} ClassClaim member${n === 1 ? " is" : "s are"} ahead of you on this waitlist.`;
 const aheadShort = (n) => n === 0 ? "First ClassClaim member" : `${n} ClassClaim member${n === 1 ? "" : "s"} ahead`;
 
+// The AI coach, at the top of My classes: up to three short notes written by the server each day
+// (or when the member's classes change). New members are asked what they're after first.
+const COACH_GOALS = ["Strength", "Cardio", "Yoga and stretch", "Water", "Low impact", "Mornings", "Evenings", "Weekends"];
+const COACH_ICON = { heads_up: "alert", suggestion: "plus", balance: "chart", automate: "repeat", cheer: "heart" };
+function CoachCard({ data, onOpen, actions, busy }) {
+  const notes = data.coach?.notes ?? [];
+  const goals = data.profile.coach_goals;
+  const newMember = !goals && !notes.length && !data.requests.length && !data.rules.length;
+  const [editing, setEditing] = useState(false);
+  const [picked, setPicked] = useState(goals ?? []);
+  const [hidden, setHidden] = useState(() => localStorage.getItem("cc-coach-hide"));
+  if (data.settings?.coach_enabled === false) return null;
+  const hide = () => { localStorage.setItem("cc-coach-hide", data.coach?.generated_at ?? ""); setHidden(data.coach?.generated_at ?? ""); };
+
+  if (editing || (newMember && hidden !== "welcome")) {
+    const toggle = (g) => setPicked(picked.includes(g) ? picked.filter((x) => x !== g) : [...picked, g]);
+    const close = () => { setEditing(false); if (newMember) { localStorage.setItem("cc-coach-hide", "welcome"); setHidden("welcome"); } };
+    return html`<section class="coach" aria-label="Your coach">
+      <div class="coach-head"><span><${Icon} name="bolt" size=${15} />Your coach</span>
+        <button class="icon-btn" onClick=${close} aria-label="Not now"><${Icon} name="x" size=${16} /></button></div>
+      <p class="coach-text">${editing ? "What are you after? Pick any that fit." : "Welcome! What are you after? Pick a few and I'll suggest classes each week."}</p>
+      <div class="coach-chips">${COACH_GOALS.map((g) => html`<button class="chip ${picked.includes(g) ? "on" : ""}" aria-pressed=${picked.includes(g)} onClick=${() => toggle(g)}>${g}</button>`)}</div>
+      <div class="coach-actions">
+        <button class="btn btn-primary btn-sm" disabled=${busy || !picked.length}
+          onClick=${async () => { await actions.setCoachGoals(picked); setEditing(false); }}>Save</button>
+      </div>
+    </section>`;
+  }
+  if (!notes.length || hidden === data.coach?.generated_at) return null;
+  const byId = new Map(data.classes.map((c) => [c.slot_id, c]));
+  return html`<section class="coach" aria-label="Your coach">
+    <div class="coach-head"><span><${Icon} name="bolt" size=${15} />Your coach this week</span>
+      <button class="icon-btn" onClick=${hide} aria-label="Hide until there's something new"><${Icon} name="x" size=${16} /></button></div>
+    <ul class="coach-notes">
+      ${notes.map((n, i) => {
+        const c = n.slot_id != null ? byId.get(n.slot_id) : null;
+        return html`<li key=${i} class=${"coach-" + n.kind}>
+          <${Icon} name=${COACH_ICON[n.kind] ?? "info"} size=${15} />
+          <span>${n.text}${c && html` <button class="coach-link" onClick=${() => onOpen(c.slot_id)}>See class</button>`}</span>
+        </li>`;
+      })}
+    </ul>
+    <p class="coach-foot">Written by AI from your classes. Check details on the schedule. <button class="coach-link" onClick=${() => { setPicked(goals ?? []); setEditing(true); }}>${goals?.length ? "Change goals" : "Set goals"}</button></p>
+  </section>`;
+}
+
 // The weekly streak, shown above My classes. Links to the Badges page.
 function StreakChip({ b }) {
   if (!b || b.total === 0) return null;
@@ -881,6 +927,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
       </span>
     </div>`)}
     ${ck?.due && html`<${CheckinBanner} data=${data} now=${now} actions=${actions} busy=${busy} />`}
+    <${CoachCard} data=${data} onOpen=${onOpen} actions=${actions} busy=${busy} />
     <${StreakChip} b=${data.badges} />
     <div class="plan-switch" role="tablist">
       ${seg("coming", "Coming up")}
@@ -1325,6 +1372,11 @@ function AdminSettings({ backend, settings, run, busy }) {
             onChange=${(e) => run(() => backend.setShowSupport(e.target.checked), e.target.checked ? "Support item is now showing." : "Support item hidden.")} /><span></span></label>
         </li>
         <li>
+          <div class="list-main"><b>AI coach</b><span>Shows each member a short card on My classes with heads-ups and class suggestions, written by Claude Haiku from their bookings. Costs a few cents a month.</span></div>
+          <label class="switch"><input type="checkbox" checked=${settings?.coach_enabled !== false} disabled=${busy}
+            onChange=${(e) => run(() => backend.setCoachEnabled(e.target.checked), e.target.checked ? "The coach is on." : "The coach is off.")} /><span></span></label>
+        </li>
+        <li>
           <div class="list-main"><b>Test notification</b><span>Sends a sample 30-minute reminder for your next class to each device you turned notifications on for.</span></div>
           <div class="request-actions">
             <button class="btn btn-ghost btn-sm" disabled=${busy || !live} onClick=${() => run(() => backend.pushTest(), (r) => r.sample ? `Sample reminder for ${r.sample} sent.` : "Test notification sent.")}>Send</button>
@@ -1576,6 +1628,7 @@ function AboutPage({ signedIn }) {
       <li><b>What's stored:</b> your email, your name as it appears on the class schedule, the classes you picked and booked, your email and notification settings, and the addresses your devices give for notifications.</li>
       <li><b>What isn't:</b> no passwords (the class schedule signs in by email only), no payment details, no ads or tracking.</li>
       <li><b>Never sold or shared.</b> Data is stored with Supabase and emails are sent through Resend, only to run ClassClaim.</li>
+      <li><b>The coach:</b> the tips on My classes are written by Anthropic's Claude AI. To write them, ClassClaim sends it your first name, the goals you picked, and your recent and upcoming classes, never your email. Anthropic doesn't use this to train its models.</li>
       <li><b>Leaving:</b> ask${CFG.contactEmail ? html` at <a href=${"mailto:" + CFG.contactEmail}>${CFG.contactEmail}</a>` : " the person who runs ClassClaim"} and your account and data are deleted.</li>
     </ul>
 
@@ -1870,6 +1923,7 @@ function App({ backend }) {
     leaveLine: (c) => run(() => backend.leaveLimitLine({ class_name: c.name, weekday: c.weekday, local_time: c.local_time }), "You've left the line."),
     confirmRules: (ids) => run(() => backend.confirmRules(ids), ids ? "Kept. It'll keep booking every week." : "All kept. Thanks for checking in!"),
     setConfirmEmail: (v) => run(() => backend.setConfirmEmail(data.profile.id, v), v ? "Check-in emails are back on." : "Check-in emails turned off."),
+    setCoachGoals: (goals) => run(() => backend.setCoachGoals(data.profile.id, goals), "Saved. Your coach will use these."),
   };
 
   if (route.name === "about") return html`<${AboutPage} signedIn=${!!session} />`;

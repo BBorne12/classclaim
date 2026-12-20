@@ -65,7 +65,7 @@ export async function createBackend(cfg) {
       const { data: { user } } = await sb.auth.getUser();
       const since = new Date(Date.now() - 8 * 86400e3).toISOString();
       const changesSince = new Date(Date.now() - 30 * 86400e3).toISOString();
-      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history, newBadges, limits] = await Promise.all([
+      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history, newBadges, limits, coach] = await Promise.all([
         q(sb.from("profiles").select("*").eq("id", user.id).single()),
         fetchAll(() => sb.from("classes").select("*").gte("starts_at", since).order("starts_at").order("slot_id")),
         fetchAll(() => sb.from("requests").select("*").eq("user_id", user.id).order("created_at")),
@@ -87,9 +87,11 @@ export async function createBackend(cfg) {
           .gte("awarded_at", new Date(Date.now() - 3 * 86400e3).toISOString())).catch(() => []),
         // Popular class limits: counts and your place in line (extra; never blocks loading).
         q(sb.rpc("limits_status")).catch(() => []),
+        // The AI coach's notes for this member (extra; never blocks loading).
+        q(sb.from("coach_notes").select("notes,generated_at").eq("user_id", user.id).maybeSingle()).catch(() => null),
       ]);
       return { profile, classes, requests, rules, changes, status, pending, settings: settings ?? {}, ahead: ahead ?? [],
-        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [], newBadges: newBadges ?? [], limits: limits ?? [] };
+        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [], newBadges: newBadges ?? [], limits: limits ?? [], coach: coach ?? null };
     },
 
     link: () => call("link"),
@@ -98,6 +100,12 @@ export async function createBackend(cfg) {
     setDailyEmail: (id, value) => q(sb.from("profiles").update({ daily_email: value }).eq("id", id)),
     setMorningEmail: (id, value) => q(sb.from("profiles").update({ morning_email: value }).eq("id", id)),
     setShowSupport: (value) => q(sb.from("app_settings").update({ show_support: value, updated_at: new Date().toISOString() }).eq("id", 1)),
+    setCoachEnabled: (value) => q(sb.from("app_settings").update({ coach_enabled: value, updated_at: new Date().toISOString() }).eq("id", 1)),
+    // Save what the member is after, then have the coach write fresh notes right away.
+    async setCoachGoals(id, goals) {
+      await q(sb.from("profiles").update({ coach_goals: goals }).eq("id", id));
+      if (goals.length) await call("coach_me").catch(() => null);
+    },
     sendTestDigest: (kind = "evening") => call("digest_test", { kind }),
     emailPeek: (token) => call("email_peek", { token }),
     emailApply: (token) => call("email_apply", { token }),
@@ -251,6 +259,26 @@ function createDemoBackend() {
     return out;
   }
 
+  // Pretend coach notes, built from the demo's own classes (the real ones come from Claude).
+  function demoCoach() {
+    if (!data.profile.coach_goals && !data.requests.length) return null;
+    const t0 = now().getTime();
+    const wd = (c) => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][c.weekday];
+    const tm = (c) => { const [h, m] = c.local_time.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
+    const mine = new Set(data.requests.map((r) => r.slot_id));
+    const soon = data.classes.filter((c) => !c.removed_at && !mine.has(c.slot_id) && new Date(c.starts_at).getTime() > t0 + 86400e3
+      && new Date(c.starts_at).getTime() < t0 + 5 * 86400e3 && (c.capacity ?? 0) - (c.booked ?? 0) > 5);
+    const stretch = soon.find((c) => c.format === 2);
+    const strength = soon.find((c) => c.format === 4);
+    const notes = [];
+    if (strength) notes.push({ kind: "suggestion", slot_id: strength.slot_id,
+      text: `${strength.name} with ${strength.instructor || "the instructor"} on ${wd(strength)} at ${tm(strength)} still has room, and it fits around your other classes.` });
+    if (stretch) notes.push({ kind: "balance", slot_id: stretch.slot_id,
+      text: `Your week leans on cardio. ${stretch.name} on ${wd(stretch)} at ${tm(stretch)} would add an easy stretch day.` });
+    notes.push({ kind: "automate", slot_id: null, text: "You've booked the same class by hand a few weeks running. Choose Every week on it and ClassClaim will grab it for you." });
+    return { notes, generated_at: "demo-" + new Date(t0).toDateString() };
+  }
+
   function materialize() {
     for (const r of data.rules.filter((r) => r.active)) {
       for (const c of data.classes) {
@@ -311,7 +339,7 @@ function createDemoBackend() {
         reminders: data.reminders.filter((x) => x.status !== "sent"), reminderRules: data.reminderRules,
         pending: data.access.filter((r) => r.status === "pending"), settings: data.settings ?? { show_support: false },
         ahead: data.requests.filter((r) => r.status === "waitlisted").map((r) => ({ slot_id: r.slot_id, ahead: r.slot_id % 3 })),
-        history: demoHistory(), limits: data.limited.map(limitStatus) });
+        history: demoHistory(), limits: data.limited.map(limitStatus), coach: demoCoach() });
     },
     async link() { return { full_name: data.profile.full_name, mine: [] }; },
     async setMononLogin(username) {
@@ -409,6 +437,8 @@ function createDemoBackend() {
     async setDailyEmail(_id, value) { data.profile.daily_email = value; },
     async setMorningEmail(_id, value) { data.profile.morning_email = value; },
     async setShowSupport(value) { data.settings = { ...(data.settings ?? {}), show_support: value }; },
+    async setCoachEnabled(value) { data.settings = { ...(data.settings ?? {}), coach_enabled: value }; save(); },
+    async setCoachGoals(_id, goals) { await new Promise((r) => setTimeout(r, 400)); data.profile.coach_goals = goals; save(); },
     async setBookingPaused(value) { data.settings = { ...(data.settings ?? {}), booking_paused: value }; },
     // Pretend history: the demo's classes repeated over past weeks with made-up (steady) numbers.
     async adminInsights() {

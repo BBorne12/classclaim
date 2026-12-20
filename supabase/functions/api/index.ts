@@ -8,6 +8,8 @@
 // or paste this file into the Supabase dashboard's Edge Function editor.
 
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
+import Anthropic from "npm:@anthropic-ai/sdk@1.23.0";
+import { jsonSchemaOutputFormat } from "npm:@anthropic-ai/sdk@1.23.0/helpers/json-schema";
 // The same badge rules the app uses (web/badges.js), pinned to a commit so the two can't drift by surprise.
 // When web/badges.js changes, update this commit too.
 import { computeBadges } from "https://cdn.jsdelivr.net/gh/BBorne12/classclaim@4e8740c74b8728163b1d79afd00f58074d392b77/web/badges.js";
@@ -497,7 +499,193 @@ async function digest() {
   const checkin = await checkins().catch((e) => { console.error("check-ins failed", e); return { error: String(e) }; });
   const badges = await badgeCheck().catch((e) => { console.error("badge check failed", e); return { error: String(e) }; });
   const limits = await offerLimitSpots().catch((e) => { console.error("limit offers failed", e); return { error: String(e) }; });
-  return { checkin, badges, limits, ...(await emailDigest()) };
+  const coached = await coach().catch((e) => { console.error("coach failed", e); return { error: String(e) }; });
+  return { checkin, badges, limits, coached, ...(await emailDigest()) };
+}
+
+// ---------------------------------------------------------------------------
+// AI coach (0016_coach.sql): a short card at the top of My classes. Each hour, members whose
+// classes changed (or who haven't had notes yet today) get fresh notes from Claude Haiku.
+// Needs the ANTHROPIC_API_KEY secret; the admin can turn it off in Settings.
+
+const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
+const COACH_MODEL = "claude-haiku-5-5";
+const COACH_KINDS = ["heads_up", "suggestion", "balance", "automate", "cheer"] as const;
+const FORMAT_NAMES: Record<number, string> = { 1: "cardio", 2: "mind/body", 4: "strength", 10: "aqua", 14: "seniors" };
+
+const COACH_SYSTEM = `You write the coach card for ClassClaim, an app that books group fitness classes at the Monon Community Center (Carmel, Indiana) for its members. The card sits at the top of the member's "My classes" page, above their list of upcoming classes.
+
+You get the schedule for the next several days (each class has a #number) and the member's weekly auto-books, upcoming classes and recent history. Write 0 to 3 notes, most useful first. Each note is one or two short sentences, under 200 characters, warm and plain. No emoji, no hype.
+
+Kinds:
+- heads_up: something about a class they're booked or auto-booked for that they should know: it was removed from the schedule (suggest the closest alternative that has room), it's a substitute or renamed class, or the day is unusually packed.
+- suggestion: one specific class from the schedule that fits what they already take (same instructor, same type, or a time they're free), with a brief reason.
+- balance: an observation about their mix of cardio, strength, flexibility and rest days.
+- automate: they booked the same weekly class by hand two or more times and don't auto-book it; suggest turning on "Every week".
+- cheer: brief encouragement, only when nothing more useful applies.
+
+Rules:
+- Only mention classes that are in the schedule list. When a note is about one specific class in the list, set slot_id to its #number; otherwise null.
+- Name days by weekday ("Thursday", "Wednesday at 9:30 AM"). Never say "today" or "tomorrow".
+- Be fair to other members: suggest classes that have open spots, never a full class or its waitlist. If they often cancel a class, it's fine to gently ask whether they still want it, so the spot can go to someone else.
+- No medical, injury, diet or body comments.
+- Don't just restate their upcoming list; each note should tell them something new.
+- If nothing is genuinely useful, return an empty list.
+- Use their first name at most once.`;
+
+const COACH_SCHEMA = {
+  type: "object",
+  properties: {
+    notes: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: [...COACH_KINDS] },
+          text: { type: "string" },
+          slot_id: { type: ["integer", "null"] },
+        },
+        required: ["kind", "text", "slot_id"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["notes"],
+  additionalProperties: false,
+} as const;
+
+type CoachNote = { kind: string; text: string; slot_id: number | null };
+type CoachClass = { slot_id: number; name: string; instructor: string | null; format: number | null; capacity: number | null; booked: number | null;
+  waitlist: number | null; starts_at: string; opens_at: string; weekday: number; local_time: string; removed_at: string | null };
+type CoachReq = { user_id: string; slot_id: number; status: string; rule_id: string | null; stand_in_for: string | null; cls: CoachClass | null };
+
+const coachWhen = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const shortName = (s: string) => (s.length > 60 ? s.slice(0, 57) + "..." : s);
+
+async function sha(s: string) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return Array.from(new Uint8Array(d).slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Everything the coach needs for one run, loaded once and shared by every member.
+async function coachContext() {
+  const now = new Date();
+  const { data: sched, error } = await db.from("classes")
+    .select("slot_id,name,instructor,format,capacity,booked,waitlist,starts_at,opens_at,weekday,local_time,removed_at")
+    .is("removed_at", null).gt("starts_at", now.toISOString())
+    .lt("starts_at", new Date(now.getTime() + 6 * 86400e3).toISOString()).order("starts_at").limit(400);
+  if (error) throw error;
+  const schedule = (sched ?? []) as CoachClass[];
+  const lines = schedule.map((c) => {
+    const open = new Date(c.opens_at) <= now;
+    const room = !open ? `opens ${coachWhen(c.opens_at)}`
+      : (c.booked ?? 0) >= (c.capacity ?? 0) ? `full${c.waitlist ? `, ${c.waitlist} waiting` : ""}` : `${(c.capacity ?? 0) - (c.booked ?? 0)} spots left`;
+    return `#${c.slot_id} ${coachWhen(c.starts_at)} | ${shortName(c.name)} | ${c.instructor || "no instructor listed"} | ${FORMAT_NAMES[c.format ?? 0] ?? "other"} | ${room}`;
+  });
+  const scheduleText = `Schedule (next 6 days):\n${lines.join("\n")}`;
+  return { now, schedule, scheduleText, ids: new Set(schedule.map((c) => c.slot_id)) };
+}
+
+async function coachFor(p: { id: string; full_name: string | null; coach_goals: string[] | null }, ctx: Awaited<ReturnType<typeof coachContext>>,
+  opts: { force?: boolean } = {}) {
+  const since = new Date(ctx.now.getTime() - 75 * 86400e3).toISOString();
+  const [{ data: reqs }, { data: rules }, { data: prev }] = await Promise.all([
+    db.from("requests").select("user_id,slot_id,status,rule_id,stand_in_for,cls:classes(slot_id,name,instructor,format,capacity,booked,waitlist,starts_at,opens_at,weekday,local_time,removed_at)")
+      .eq("user_id", p.id).gte("created_at", since),
+    db.from("rules").select("class_name,weekday,local_time,active,lapsed").eq("user_id", p.id),
+    db.from("coach_notes").select("basis,generated_at").eq("user_id", p.id).maybeSingle(),
+  ]);
+  const all = ((reqs ?? []) as unknown as CoachReq[]).filter((r) => r.cls);
+  const nowIso = ctx.now.toISOString();
+  const upcoming = all.filter((r) => r.cls!.starts_at > nowIso && ["scheduled", "in_progress", "booked", "waitlisted", "class_removed"].includes(r.status))
+    .sort((a, b) => a.cls!.starts_at.localeCompare(b.cls!.starts_at));
+  const past = all.filter((r) => r.cls!.starts_at <= nowIso && ["booked", "cancelled"].includes(r.status));
+
+  // Only write new notes when something they'd care about changed (or it's a new day).
+  const group = (s: string) => (s === "waitlisted" ? "w" : s === "class_removed" ? "x" : "b");
+  const today = `${localParts(ctx.now).year}-${localParts(ctx.now).month}-${localParts(ctx.now).day}`;
+  const basis = await sha(JSON.stringify([today, upcoming.map((r) => [r.slot_id, group(r.status)]), rules ?? [], p.coach_goals ?? []]));
+  if (!opts.force && prev?.basis === basis) return "unchanged";
+
+  if (!upcoming.length && !past.length && !(rules ?? []).length && !(p.coach_goals ?? []).length) {
+    await db.from("coach_notes").upsert({ user_id: p.id, notes: [], basis, generated_at: nowIso, model: null });
+    return "no data";
+  }
+
+  const first = (p.full_name ?? "").trim().split(/\s+/)[0] || "there";
+  const byClass = new Map<string, { attended: number; cancelled: number; byHand: number }>();
+  for (const r of past) {
+    const c = r.cls!;
+    const k = `${shortName(c.name)}, ${WEEKDAYS[c.weekday]} ${hhmmText(c.local_time)}, ${c.instructor || "no instructor"} (${FORMAT_NAMES[c.format ?? 0] ?? "other"})`;
+    const e = byClass.get(k) ?? { attended: 0, cancelled: 0, byHand: 0 };
+    if (r.status === "booked") e.attended++; else e.cancelled++;
+    if (!r.rule_id) e.byHand++;
+    byClass.set(k, e);
+  }
+  const member = [
+    `Member: ${first}`,
+    `Now: ${coachWhen(nowIso)}`,
+    `Goals they picked: ${(p.coach_goals ?? []).join(", ") || "not given"}`,
+    `Weekly auto-books: ${(rules ?? []).map((r) => `${r.class_name}, ${WEEKDAYS[r.weekday]}s ${hhmmText(r.local_time)}${!r.active ? " (turned off)" : r.lapsed ? " (paused)" : ""}`).join("; ") || "none"}`,
+    `Upcoming classes:\n${upcoming.map((r) => {
+      const c = r.cls!;
+      const st = r.status === "class_removed" ? "REMOVED from the schedule"
+        : r.status === "waitlisted" ? "on the waitlist" : r.status === "booked" ? "booked" : "will be auto-booked when booking opens";
+      return `- #${c.slot_id} ${coachWhen(c.starts_at)} ${shortName(c.name)} (${c.instructor || "no instructor"}): ${st}${r.stand_in_for ? `; listed in place of their weekly ${r.stand_in_for}` : ""}${r.rule_id ? "; weekly auto-book" : ""}`;
+    }).join("\n") || "none"}`,
+    `Past classes (last ~10 weeks):\n${[...byClass].map(([k, e]) => `- ${k}: attended ${e.attended}, cancelled ${e.cancelled}${e.byHand ? `, booked by hand ${e.byHand}` : ""}`).join("\n") || "none yet"}`,
+  ].join("\n\n");
+
+  const anthropic = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
+  const res = await anthropic.messages.parse({
+    model: COACH_MODEL,
+    max_tokens: 4000,
+    output_config: { effort: "low", format: jsonSchemaOutputFormat(COACH_SCHEMA) },
+    // The instructions and schedule are the same for everyone in a run, so they're cached.
+    system: [{ type: "text", text: COACH_SYSTEM }, { type: "text", text: ctx.scheduleText, cache_control: { type: "ephemeral" } }],
+    messages: [{ role: "user", content: member }],
+  });
+  if (res.stop_reason !== "end_turn" || !res.parsed_output) {
+    console.error("coach: no notes", p.id, res.stop_reason);
+    return "skipped";
+  }
+  const notes: CoachNote[] = (res.parsed_output.notes ?? []).slice(0, 3)
+    .filter((n) => COACH_KINDS.includes(n.kind as typeof COACH_KINDS[number]) && typeof n.text === "string" && n.text.trim())
+    .map((n) => ({ kind: n.kind, text: n.text.trim().slice(0, 300), slot_id: n.slot_id != null && ctx.ids.has(n.slot_id) ? n.slot_id : null }));
+  await db.from("coach_notes").upsert({
+    user_id: p.id, notes, basis, generated_at: nowIso, model: COACH_MODEL,
+    input_tokens: (res.usage.input_tokens ?? 0) + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0),
+    output_tokens: res.usage.output_tokens,
+  });
+  return `${notes.length} notes`;
+}
+
+async function coachOn() {
+  if (!ANTHROPIC_API_KEY) return false;
+  const { data } = await db.from("app_settings").select("coach_enabled").eq("id", 1).maybeSingle();
+  return data?.coach_enabled !== false;
+}
+
+async function coach() {
+  if (!(await coachOn())) return { skipped: "coach is off or ANTHROPIC_API_KEY is not set" };
+  const { data: people } = await db.from("profiles").select("id,full_name,coach_goals").not("linked_at", "is", null);
+  const ctx = await coachContext();
+  const out: Record<string, number> = {};
+  const list = people ?? [];
+  // A few at a time, so a run stays well inside the function's time limit.
+  for (let i = 0; i < list.length; i += 5) {
+    const results = await Promise.all(list.slice(i, i + 5).map((p) => coachFor(p, ctx).catch((e) => { console.error("coach failed for", p.id, e); return "error"; })));
+    for (const r of results) out[r] = (out[r] ?? 0) + 1;
+  }
+  return out;
+}
+
+async function coachMe(me: { id: string }) {
+  if (!(await coachOn())) throw new HttpError(503, "The coach is turned off right now.");
+  const { data: p } = await db.from("profiles").select("id,full_name,coach_goals").eq("id", me.id).single();
+  const { data: prev } = await db.from("coach_notes").select("generated_at").eq("user_id", me.id).maybeSingle();
+  const force = !prev || Date.now() - new Date(prev.generated_at).getTime() > 60e3; // at most once a minute
+  return { result: await coachFor(p!, await coachContext(), { force }) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1383,6 +1571,8 @@ Deno.serve(async (req) => {
     }
     if (action === "start") return json(await start(body.email, body.redirect_to, body.username));
     if (action === "digest") return json(await digest());
+    // Safe to trigger: it only writes notes for members whose classes changed since last time.
+    if (action === "coach") return json(await coach());
     if (action === "email_peek") return json(await emailPeek(body.token));
     if (action === "email_apply") return json(await emailApply(body.token));
     if (action === "push_key") return json({ key: (await getVapid()).publicKey });
@@ -1411,6 +1601,8 @@ Deno.serve(async (req) => {
         if (!c) throw new HttpError(404, "No upcoming class to use for the test.");
         return json({ via: await openReminder({ ...c, user_id: me.id, email: me.email } as DueReminder, true), class: c.name });
       }
+      case "coach_me":
+        return json(await coachMe(me));
       case "set_login":
         return json(await setMononLogin(me, body.username));
       case "decide":

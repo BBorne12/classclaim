@@ -617,3 +617,17 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 /* Popular class limits */
 .admin-limit { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 .select-sm { height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 0.8438rem; flex: none; }
+
+/* AI coach (top of My classes) */
+.coach { margin: 0 0 14px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: 12px; background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface)); }
+.coach-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -2px -6px 6px 0; }
+.coach-head > span { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem; font-weight: 700; color: var(--accent); }
+.coach-notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.coach-notes li { display: flex; gap: 8px; align-items: flex-start; font-size: 0.875rem; line-height: 1.45; color: var(--text); }
+.coach-notes li > svg { flex: none; margin-top: 2px; color: var(--accent); }
+.coach-notes li.coach-heads_up > svg { color: var(--warn); }
+.coach-text { margin: 0 0 10px; font-size: 0.875rem; color: var(--text); }
+.coach-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.coach-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.coach-link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; text-decoration: underline; }
+.coach-foot { margin: 10px 0 0; font-size: 0.75rem; color: var(--text-3); }
