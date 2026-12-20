@@ -12,7 +12,7 @@ import Anthropic from "npm:@anthropic-ai/sdk@1.23.0";
 import { jsonSchemaOutputFormat } from "npm:@anthropic-ai/sdk@1.23.0/helpers/json-schema";
 // The same badge rules the app uses (web/badges.js), pinned to a commit so the two can't drift by surprise.
 // When web/badges.js changes, update this commit too.
-import { computeBadges } from "https://cdn.jsdelivr.net/gh/BBorne12/classclaim@4e8740c74b8728163b1d79afd00f58074d392b77/web/badges.js";
+import { computeBadges } from "https://cdn.jsdelivr.net/gh/BBorne12/classclaim@f7557915fca8c69b0bf05d897c11a71a31157181/web/badges.js";
 
 const SCHEDULE_URL = Deno.env.get("SCHEDULE_URL") ??
   "https://www.supersaas.com/schedule/Monon_Community_Center/Group_Fitness_Schedule";
@@ -581,7 +581,7 @@ async function streakSaver() {
     checked++;
     try {
       const { data: history } = await db.rpc("class_history_for", { uid: p.id });
-      const { streak } = computeBadges(history ?? [], { now, formats: BADGE_FORMATS }) as
+      const { streak } = computeBadges(history ?? [], { now, formats: BADGE_FORMATS, classDays: await classDays() }) as
         { streak: { current: number; goal: number; thisWeek: number; plannedThisWeek: number; safe: boolean } };
       if (streak.current < STREAK_MIN || streak.safe || streak.goal - streak.thisWeek - streak.plannedThisWeek !== 1) continue;
       const taken = new Set(((history ?? []) as { n: string }[]).map((h) => h.n.trim().toLowerCase()));
@@ -608,7 +608,7 @@ async function streakTest(me: Profile & { is_admin?: boolean }) {
   }
   if (!c) throw new HttpError(404, "No upcoming class to use for the test.");
   const { data: history } = await db.rpc("class_history_for", { uid: me.id });
-  const { streak } = computeBadges(history ?? [], { now, formats: BADGE_FORMATS }) as { streak: { current: number } };
+  const { streak } = computeBadges(history ?? [], { now, formats: BADGE_FORMATS, classDays: await classDays() }) as { streak: { current: number } };
   const sent = await pushTo(me.id, { ...saverMessage(Math.max(streak.current, STREAK_MIN), c), tag: `streak-test-${Date.now()}` });
   return { sent, class: c.name };
 }
@@ -724,7 +724,7 @@ async function weekRecap(userId: string, now: Date, history?: unknown[]): Promis
   const today = localDayOf(now);
   const from = shiftDay(today, -7);
   const done = hist.filter((h) => h.st === "booked" && h.d >= from && h.d < today && new Date(h.s) <= now);
-  const { streak } = computeBadges(hist, { now, formats: BADGE_FORMATS }) as { streak: { current: number } };
+  const { streak } = computeBadges(hist, { now, formats: BADGE_FORMATS, classDays: await classDays() }) as { streak: { current: number } };
   const { data: awards } = await db.from("badge_awards").select("badge,level,title").eq("user_id", userId).eq("quiet", false)
     .gte("awarded_at", `${from}T00:00:00Z`);
   const top = (awards ?? []).filter((a) => !(awards ?? []).some((b) => b.badge === a.badge && b.level > a.level));
@@ -758,7 +758,7 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
   const past = all.filter((r) => r.cls!.starts_at <= nowIso && ["booked", "cancelled"].includes(r.status));
 
   // Streak and badges, by the app's own rules.
-  const { streak, badges } = computeBadges(history ?? [], { now: ctx.now, formats: BADGE_FORMATS }) as
+  const { streak, badges } = computeBadges(history ?? [], { now: ctx.now, formats: BADGE_FORMATS, classDays: await classDays() }) as
     { streak: { current: number; best: number; goal: number; thisWeek: number; plannedThisWeek: number; safe: boolean }; badges: BadgeFull[] };
   const close = badges.filter((b) => b.progress && b.progress.need - b.progress.have <= Math.max(1, Math.ceil(b.progress.need * 0.3)))
     .sort((a, b) => (a.progress!.need - a.progress!.have) - (b.progress!.need - b.progress!.have)).slice(0, 4);
@@ -973,6 +973,14 @@ async function offerLimitSpots() {
 // in the next evening email. The first check for a member records what they already had, quietly.
 
 const BADGE_FORMATS = { 1: { label: "Cardio" }, 2: { label: "Mind/Body" }, 4: { label: "Strength" }, 10: { label: "Aqua" }, 14: { label: "Seniors" } };
+// Every date with classes on the schedule, so holiday closures don't break streaks (0022). Kept for 10 minutes.
+let classDaysCache: { at: number; days: string[] | null } | null = null;
+async function classDays(): Promise<string[] | null> {
+  if (classDaysCache && Date.now() - classDaysCache.at < 10 * 60e3) return classDaysCache.days;
+  const { data, error } = await db.rpc("class_days");
+  classDaysCache = { at: Date.now(), days: error ? null : (data as string[]) };
+  return classDaysCache.days;
+}
 type BadgeInfo = { id: string; emoji: string; name: string; level: number; levels: number; descs: string[]; earnedOn: string | null };
 
 async function badgeCheck() {
@@ -982,7 +990,7 @@ async function badgeCheck() {
     try {
       const { data: history, error } = await db.rpc("class_history_for", { uid: p.id });
       if (error) throw error;
-      const { badges } = computeBadges(history ?? [], { now: new Date(), formats: BADGE_FORMATS }) as { badges: BadgeInfo[] };
+      const { badges } = computeBadges(history ?? [], { now: new Date(), formats: BADGE_FORMATS, classDays: await classDays() }) as { badges: BadgeInfo[] };
       const { data: have } = await db.from("badge_awards").select("badge,level").eq("user_id", p.id);
       const got = new Set((have ?? []).map((a) => `${a.badge}|${a.level}`));
       const quiet = !p.badges_started_at;
