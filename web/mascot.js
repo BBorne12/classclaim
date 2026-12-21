@@ -231,7 +231,8 @@ const MOVES = {
     f(t) {
       const lying = (a1, a2) => ({ v: "s", hip: [0, -5.5], lean: -1.55, fL: [Math.cos(a1) * 25.6, -5.5 - Math.sin(a1) * 25.6], fR: [Math.cos(a2) * 25.6, -5.5 - Math.sin(a2) * 25.6], hL: [-8, -0.5], hR: [-10, -0.5], kp: [[0, -1], [0, -1]], ep: [[0, -1], [0, -1]] });
       const k = clamp((t - 0.6) / 0.3) * clamp((3.1 - t) / 0.3);
-      const a1 = 0.1 + k * (0.75 + 0.6 * Math.sin((t - 0.6) * 4.2)), a2 = 0.1 + k * (0.75 - 0.6 * Math.sin((t - 0.6) * 4.2));
+      // Both legs rise and lower together (a double leg raise), never apart.
+      const a1 = 0.1 + k * 1.0 * osc(t - 0.6, 1.25), a2 = a1 - 0.04;
       const sit = P(SIDE, { hip: [0, -7], lean: -0.2, fL: [18, 0], fR: [16, 0], hL: [-6, -2], hR: [-8, -2] });
       return { p: seq(t, [[0, SIDE], [0.35, sit], [0.6, lying(0.1, 0.1)], [0.61, lying(a1, a2)], [3.0, lying(a1, a2)], [3.25, sit], [3.6, SIDE]]) };
     },
@@ -277,12 +278,11 @@ const MOVES = {
   },
   curls: {
     dur: 3.4, prop: "dumbbells",
+    // Facing you, so the dumbbells hang out at his sides rather than in front of him.
     f(t) {
-      const neck = [0.8, HIP - B.torso];
-      const elbow = [neck[0] + 0.5, neck[1] + B.upper];
       const k = clamp(t / 0.3) * clamp((3.4 - t) / 0.3);
-      const hand = (q) => { const a = 0.15 + 2.4 * osc(q, 1.1) * k; return [elbow[0] + Math.sin(a) * B.fore, elbow[1] + Math.cos(a) * B.fore]; };
-      return { p: P(SIDE, { lean: 0.03, hL: hand(t), hR: hand(t + 0.55), ep: [[0, 1], [0, 1]] }) };
+      const hand = (q, sx) => { const u = osc(q, 1.1) * k; return [sx * lerp(11, 9, u), lerp(-25, -42, u)]; };
+      return { p: P(FRONT, { fL: [-5, 0], fR: [5, 0], hL: hand(t, -1), hR: hand(t + 0.55, 1), ep: [[-1, 0.5], [1, 0.5]] }) };
     },
     draw(ctx, t, fig) { drawDumbbell(ctx, fig.r.handR); drawDumbbell(ctx, fig.r.handL); },
   },
@@ -368,7 +368,8 @@ const MOVES = {
     f(t) {
       const beat = 0.42, n = Math.floor(t / beat), u = ease(clamp(((t % beat) / beat) * 2.5));
       const up = P(FRONT, { hip: [1.5, HIP], fL: [-6, 0], fR: [6, 0], hL: [-4.5, -30], hR: [15, -64], ep: [[-1, -0.2], [1, 0.5]], head: [1, 0] });
-      const down = P(FRONT, { hip: [-1.5, HIP + 1.5], fL: [-6, 0], fR: [6, 0], hL: [-4.5, -30], hR: [-14, -24], ep: [[-1, -0.2], [1, 0.5]], head: [-1, 0] });
+      // The point down goes out to his own side, so the arm never sweeps across his body.
+      const down = P(FRONT, { hip: [-1.5, HIP + 1.5], fL: [-6, 0], fR: [6, 0], hL: [-4.5, -30], hR: [19, -31], ep: [[-1, -0.2], [1, 0.5]], head: [-1, 0] });
       const [a, b] = n % 2 ? [up, down] : [down, up];
       return { p: mix(FRONT, mix(a, b, u), clamp(t / 0.3) * clamp((3.4 - t) / 0.3)) };
     },
