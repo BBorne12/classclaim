@@ -866,3 +866,10 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 .form .optional { font-weight: 400; color: var(--text-2); }
 .auth-links .auth-link { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 0; font-size: 0.875rem; }
+@media (max-width: 560px) {
+  .member-row { flex-wrap: wrap; row-gap: 6px; column-gap: 8px; }
+  .member-row .list-main { flex: 1 1 calc(100% - 48px); min-width: 0; }
+  .member-row .list-status { margin-left: 40px; flex: 1 1 calc(100% - 48px); font-size: 0.75rem; }
+  .member-row .trusted-toggle { margin-left: auto; gap: 6px; }
+  .member-row .member-remove { padding: 4px 8px; }
+}

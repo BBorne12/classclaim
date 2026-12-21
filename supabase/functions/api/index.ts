@@ -1742,6 +1742,15 @@ async function start(email: unknown, redirectTo: unknown, username?: unknown, in
   }
 
   const { data: request } = await db.from("access_requests").select("*").eq("email", addr).maybeSingle();
+  const open = !(await approvalRequired());
+  if (request?.status === "pending" && open) {
+    // Waiting from before approval was switched off: let them in now.
+    await createAccount(addr, request.full_name, request.supersaas_login);
+    await db.from("access_requests").update({ status: "approved", decided_at: new Date().toISOString() }).eq("id", request.id);
+    await sendLink(addr, redirectFor(redirectTo));
+    await notifyAdminsOfJoin(request.full_name, addr).catch((e) => console.error("admin notice failed", e));
+    return { status: "link_sent", joined: true };
+  }
   if (request?.status === "pending") return { status: "pending", name: request.full_name };
   if (request?.status === "rejected") return { status: "rejected" };
   if (request?.status === "approved") {
@@ -1767,10 +1776,53 @@ async function start(email: unknown, redirectTo: unknown, username?: unknown, in
     const { data: inviter } = await db.from("profiles").select("id").eq("invite_code", invite.toLowerCase()).maybeSingle();
     invitedBy = inviter?.id ?? null;
   }
+  if (open) {
+    // Approval is switched off: their account is ready right away.
+    const { error } = await db.from("access_requests").insert({ email: addr, full_name: fullName, supersaas_login: login, invited_by: invitedBy,
+      status: "approved", decided_at: new Date().toISOString() });
+    if (error && !/duplicate/i.test(error.message)) throw new HttpError(500, error.message);
+    await createAccount(addr, fullName, login);
+    await sendLink(addr, redirectFor(redirectTo));
+    if (!error) await notifyAdminsOfJoin(fullName, addr).catch((e) => console.error("admin notice failed", e));
+    return { status: "link_sent", joined: true, name: fullName };
+  }
   const { error } = await db.from("access_requests").insert({ email: addr, full_name: fullName, supersaas_login: login, invited_by: invitedBy });
   if (error && !/duplicate/i.test(error.message)) throw new HttpError(500, error.message);
   if (!error) await notifyAdminsOfRequest(fullName, addr, login).catch((e) => console.error("admin notice failed", e));
   return { status: "requested", name: fullName };
+}
+
+async function approvalRequired() {
+  const { data } = await db.from("app_settings").select("require_approval").eq("id", 1).maybeSingle();
+  return data?.require_approval !== false;
+}
+
+// Approval is off and someone joined: one quiet notification per admin (each new one replaces the last).
+async function notifyAdminsOfJoin(fullName: string | null, email: string) {
+  const { data: admins } = await db.from("profiles").select("id").eq("is_admin", true);
+  const url = `${APP_URL}#/requests`;
+  await Promise.all(((admins ?? []) as { id: string }[]).map((a) =>
+    pushTo(a.id, { title: "New member", body: `${fullName || email} joined ClassClaim.`, url, tag: "new-member" })
+      .catch((e) => console.error("admin push failed", e))));
+}
+
+// An admin removes a member: their account and everything in it is deleted, and they can't rejoin
+// (their access request is marked rejected; "Approve anyway" lets them back in). Bookings already made
+// on the Monon schedule stay there.
+async function removeMember(me: Profile & { is_admin: boolean }, id: unknown) {
+  if (!me.is_admin) throw new HttpError(403, "Only the admin can remove members.");
+  const uid = String(id ?? "");
+  if (!uid || uid === me.id) throw new HttpError(400, "You can't remove yourself.");
+  const { data: p } = await db.from("profiles").select("id,email,is_admin").eq("id", uid).maybeSingle();
+  if (!p) throw new HttpError(404, "That member no longer exists.");
+  if (p.is_admin) throw new HttpError(400, "Admins can't be removed here.");
+  const now = new Date().toISOString();
+  const { data: req } = await db.from("access_requests").select("id").eq("email", p.email).maybeSingle();
+  if (req) await db.from("access_requests").update({ status: "rejected", decided_at: now, decided_by: me.id }).eq("id", req.id);
+  else await db.from("access_requests").insert({ email: p.email, status: "rejected", decided_at: now, decided_by: me.id });
+  const { error } = await db.auth.admin.deleteUser(uid);
+  if (error) throw new HttpError(500, error.message);
+  return { removed: true };
 }
 
 // Someone new is waiting: tell each admin with a notification and an email.
@@ -1933,6 +1985,8 @@ Deno.serve(async (req) => {
         return json(await setMononLogin(me, body.username));
       case "decide":
         return json(await decide(me, body.id, body.approve === true, body.redirect_to));
+      case "remove_member":
+        return json(await removeMember(me as Profile & { is_admin: boolean }, body.id));
       default:
         throw new HttpError(400, "Unknown action");
     }

@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261221f";
-import { computeBadges } from "./badges.js?v=20261221f";
+import { createBackend } from "./backend.js?v=20261221h";
+import { computeBadges } from "./badges.js?v=20261221h";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -281,6 +281,18 @@ function NotifyPrompt({ push, run, busy, onInstallHelp, onClose }) {
       ${asked > 0 && html`<button class="btn btn-ghost btn-block btn-sm" onClick=${() => done({ never: true })}>Don't ask again</button>`}
       <p class="fine center">You can turn notifications on or off any time in the account menu.</p>
     </div>`;
+}
+
+// Does joining need an admin's approval? An admin switch; read once for the welcome screen and guides.
+let approvalP = null;
+const approvalRequired = () => approvalP ??= (CFG.supabaseUrl && CFG.supabaseAnonKey
+  ? fetch(`${CFG.supabaseUrl}/rest/v1/rpc/approval_required`, { method: "POST", headers: { apikey: CFG.supabaseAnonKey, "content-type": "application/json" }, body: "{}" })
+    .then((r) => (r.ok ? r.json() : true)).then((v) => v !== false).catch(() => true)
+  : Promise.resolve(true));
+function useApproval(known) {
+  const [v, setV] = useState(known ?? null);
+  useEffect(() => { if (known == null) approvalRequired().then(setV); else setV(known); }, [known]);
+  return v ?? false;
 }
 
 const DISCLAIMER = "ClassClaim isn't affiliated with the Monon Community Center. It works with their booking site as it is today, so it could stop working if they make changes. Always check the official schedule for anything important.";
@@ -665,7 +677,7 @@ function weeklyNote(c, lim, now) {
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261221f";
+const MASCOT_JS = "./mascot.js?v=20261221h";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -1062,7 +1074,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261221f").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261221h").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -1811,13 +1823,29 @@ function RequestsView({ backend, toast, onChange, settings, run, busy }) {
   const decided = list.filter((r) => r.status !== "pending" && r.decided_by).slice(0, 15);
   const names = pending.slice(0, 3).map((r) => r.full_name || r.email).join(", ") + (pending.length > 3 ? `, and ${pending.length - 3} more` : "");
   const trusted = members.filter((m) => m.trusted && !m.is_admin).length;
+  const approval = settings?.require_approval !== false;
+  const approveAll = async () => {
+    if (!confirm(`Let all ${pending.length} in? Each gets a sign-in email.`)) return;
+    setBusyId("all");
+    let n = 0;
+    try { for (const r of pending) { await backend.decideRequest(r.id, true); n++; } toast(`${plural(n, "person", "people")} let in and emailed a sign-in link.`, "good"); }
+    catch (e) { toast(`${n} let in, then: ${e.message}`, "bad"); }
+    finally { setBusyId(null); await reload(); }
+  };
+  const remove = async (m) => {
+    const who = m.full_name || m.email;
+    if (!confirm(`Remove ${who}?\n\nTheir account, AutoBook classes and settings are deleted, and they can't rejoin unless you approve them again. Spots already booked on the Monon schedule stay booked.`)) return;
+    setBusyId(m.id);
+    try { await backend.removeMember(m.id); toast(`${who} was removed.`, "good"); await reload(); }
+    catch (e) { toast(e.message, "bad"); } finally { setBusyId(null); }
+  };
   const inviter = (r) => { const m = r.invited_by && members.find((x) => x.id === r.invited_by); return m ? m.full_name || m.email : null; };
   const close = () => setOpen(null);
   return html`
     <section class="admin admin-home">
-      <${Tile} icon="userPlus" tone=${pending.length ? "warm" : ""} label="Waiting for approval" more=${pending.length ? "Review" : "History"} onClick=${() => setOpen("approvals")}
-        title=${pending.length ? `${plural(pending.length, "person", "people")} waiting` : "No one waiting"}
-        sub=${pending.length ? names : decided.length ? "See who was recently approved or rejected" : "New requests show up here"} />
+      <${Tile} icon="userPlus" tone=${pending.length ? "warm" : ""} label=${approval ? "Waiting for approval" : "New members"} more=${pending.length ? "Review" : approval ? "History" : "Settings"} onClick=${() => setOpen("approvals")}
+        title=${pending.length ? `${plural(pending.length, "person", "people")} waiting` : approval ? "No one waiting" : "Approval is off"}
+        sub=${pending.length ? names : !approval ? "Anyone on the Monon schedule joins right away" : decided.length ? "See who was recently approved or rejected" : "New requests show up here"} />
       <ul class="list list-compact admin-pause">
           <li class=${settings?.booking_paused ? "is-alert" : ""}>
             <div class="list-main"><b>Pause all booking</b><span>Emergency stop: ClassClaim stops contacting the class site (no booking, syncing or cancelling) and members see a notice. Scheduled classes wait until you turn it back off.</span></div>
@@ -1836,9 +1864,21 @@ function RequestsView({ backend, toast, onChange, settings, run, busy }) {
         <${AdminTools} backend=${backend} settings=${settings} run=${run} busy=${busy} />
       </div>
 
-      ${open === "approvals" && html`<${TileCard} icon="userPlus" tone=${pending.length ? "warm" : ""} title="Waiting for approval" sub=${pending.length ? plural(pending.length, "person", "people") + " waiting" : "No one waiting"} onClose=${close}>
-        <p class="lede">These people entered their email and were found on the Monon class site. Approving emails them a sign-in link.</p>
-          ${pending.length === 0 && html`<div class="empty">No one is waiting right now.</div>`}
+      ${open === "approvals" && html`<${TileCard} icon="userPlus" tone=${pending.length ? "warm" : ""} title=${approval ? "Waiting for approval" : "New members"} sub=${pending.length ? plural(pending.length, "person", "people") + " waiting" : approval ? "No one waiting" : "Approval is off"} onClose=${close}>
+        <ul class="list list-compact admin-pause">
+          <li>
+            <div class="list-main"><b>Require approval</b><span>${approval
+              ? "On: new people are checked against the Monon class site, then wait here until you approve them."
+              : "Off: anyone found on the Monon class site gets an account and a sign-in code right away. People you rejected or removed stay blocked. You get a notification when someone joins."}</span></div>
+            <label class="switch"><input type="checkbox" checked=${approval} disabled=${busy}
+              onChange=${(e) => run(() => backend.setRequireApproval(e.target.checked), e.target.checked ? "New members will need your approval." : "Approval is off. New members join right away.")} /><span></span></label>
+          </li>
+        </ul>
+        ${approval
+          ? html`<p class="lede">These people entered their email and were found on the Monon class site. Approving emails them a sign-in link.</p>`
+          : pending.length > 0 && html`<p class="lede">These people asked to join while approval was on. They'll get in automatically the next time they enter their email, or you can let them in now.</p>
+            <button class="btn btn-primary btn-block" disabled=${!!busyId} onClick=${approveAll}><${Icon} name="check" size=${14} />Let all ${pending.length} in now</button>`}
+          ${pending.length === 0 && approval && html`<div class="empty">No one is waiting right now.</div>`}
           <ul class="list">
             ${pending.map((r) => html`
               <li key=${r.id} class="request">
@@ -1866,13 +1906,14 @@ function RequestsView({ backend, toast, onChange, settings, run, busy }) {
       ${open === "members" && html`<${TileCard} icon="user" title="Members" sub=${plural(members.length, "member")} onClose=${close}>
           <ul class="list list-compact">
             ${members.map((m) => html`
-              <li key=${m.id}>
+              <li key=${m.id} class="member-row">
                 <div class="avatar">${(m.full_name || m.email)[0].toUpperCase()}</div>
                 <div class="list-main"><b>${m.full_name || "Not linked yet"}${m.is_admin && html` <span class="pill pill-info">Admin</span>`}</b><span>${m.email}</span>${m.supersaas_login && html`<span>Monon username: ${m.supersaas_login}</span>`}</div>
                 <div class="list-status fine">${m.linked_at ? `active ${ago(m.linked_at)}` : "hasn't signed in yet"}</div>
                 ${!m.is_admin && html`<label class="trusted-toggle" title="Trusted members skip the monthly check-in">Trusted
                   <span class="switch sm"><input type="checkbox" checked=${!!m.trusted} disabled=${busy}
                     onChange=${(e) => run(() => backend.setTrusted(m.id, e.target.checked).then(reload), e.target.checked ? `${m.full_name || m.email} won't need monthly check-ins.` : `${m.full_name || m.email} will do monthly check-ins again.`)} /><span></span></span></label>`}
+                ${!m.is_admin && html`<button class="btn btn-ghost btn-sm member-remove" disabled=${busyId === m.id} onClick=${() => remove(m)}>Remove</button>`}
               </li>`)}
           </ul>
         </${TileCard}>`}
@@ -1884,9 +1925,10 @@ function InviteView({ data, toast }) {
   const [email, setEmail] = useState("");
   const me = data.profile.full_name?.split(" ")[0] || "A friend";
   const subject = `${me} invited you to ClassClaim`;
+  const approval = data.settings?.require_approval !== false;
   const link = data.profile.invite_code ? `${SITE}?invite=${data.profile.invite_code}` : SITE;
   const body = `Hi! I've been using ClassClaim to book Monon Community Center fitness classes automatically, the moment booking opens.\n\n` +
-    `To join, go to ${link} and enter the same email you use to sign up for Monon classes. Once you're approved you'll get a sign-in link by email.\n\n` +
+    `To join, go to ${link} and enter the same email you use to sign up for Monon classes. ${approval ? "Once you're approved you'll get a sign-in link by email." : "You'll get a sign-in code by email right away."}\n\n` +
     `You can also try the demo while you wait.`;
   const stage = useRef(null);
   const [five, setFive] = useState(0);
@@ -1910,7 +1952,7 @@ function InviteView({ data, toast }) {
   return html`
     <section class="invite">
       <h2>Invite a friend</h2>
-      <p class="lede">Send them to <b>${SITE.replace(/^https?:\/\//, "").replace(/\/$/, "")}</b>. They enter the email they use for Monon classes, and once approved they get a sign-in link.</p>
+      <p class="lede">Send them to <b>${SITE.replace(/^https?:\/\//, "").replace(/\/$/, "")}</b>. They enter the email they use for Monon classes${approval ? ", and once approved they get a sign-in link" : " and get a sign-in code by email right away"}.</p>
       <div class="mascot-stage" ref=${stage}></div>
       <form class="form" onSubmit=${(e) => { e.preventDefault(); highFive(); location.href = mailto(email.trim()); }}>
         <label>Their email
@@ -2026,6 +2068,7 @@ function EmailAction({ backend, token, signedIn }) {
 
 function AboutPage({ signedIn }) {
   const limit = CFG.weeklyLimit || 6;
+  const approval = useApproval();
   const back = signedIn ? "#/schedule" : location.pathname;
   return html`<div class="auth about"><div class="auth-card about-card">
     <div class="brand brand-lg"><span class="logo">${logo}</span>${CFG.appName || "ClassClaim"}</div>
@@ -2035,7 +2078,7 @@ function AboutPage({ signedIn }) {
 
     <h2>How it works</h2>
     <ol>
-      <li>You sign in with the same email you use on the Monon class schedule. ClassClaim is invite-only, and each new member is approved by hand.</li>
+      <li>You sign in with the same email you use on the Monon class schedule. ${approval ? "ClassClaim is invite-only, and each new member is approved by hand." : "Anyone with a Monon class account can join."}</li>
       <li>You pick classes, either once or every week.</li>
       <li>When booking opens, ClassClaim signs in to the official schedule with your email, just as you would, and books your spot. If a class is full, it joins the waitlist only if you allowed it.</li>
       <li>It checks the official schedule once an hour for new classes and changes, and tells you if one of yours moves or is cancelled.</li>
@@ -2127,6 +2170,7 @@ function GuidePage({ which, signedIn }) {
 
 function MemberGuide() {
   const limit = CFG.weeklyLimit || 6;
+  const approval = useApproval();
   return html`
     <p class="guide-eyebrow">For Monon Community Center members</p>
     <h1>Monon group fitness classes, made easy.</h1>
@@ -2184,17 +2228,18 @@ function MemberGuide() {
     <ol>
       <li>Go to <b>ClassClaim.cc</b> on your phone or computer.</li>
       <li>Enter the email (or username) you use for Monon classes.</li>
-      <li>Get a quick OK: ClassClaim is invite-only, and each new member is approved by hand.</li>
+      ${approval && html`<li>Get a quick OK: ClassClaim is invite-only, and each new member is approved by hand.</li>`}
       <li>Sign in with the emailed code, then install it and turn on notifications.</li>
     </ol>`;
 }
 
 function AdminGuide() {
   const limit = CFG.weeklyLimit || 6;
+  const approval = useApproval();
   return html`
     <p class="guide-eyebrow">For Monon Community Center staff and administrators</p>
     <h1>How ClassClaim works, and how it keeps classes fair</h1>
-    <p class="guide-lede">ClassClaim is a web app that books Monon group fitness classes the moment booking opens, reminds members before class and makes it easy to give a spot back. It is independent and invite-only. This guide explains how it works, the tools it gives administrators, and how it keeps classes fair for everyone, including people who don't use it.</p>
+    <p class="guide-lede">ClassClaim is a web app that books Monon group fitness classes the moment booking opens, reminds members before class and makes it easy to give a spot back. It is independent${approval ? " and invite-only" : ""}. This guide explains how it works, the tools it gives administrators, and how it keeps classes fair for everyone, including people who don't use it.</p>
 
     <h2>How it works</h2>
     <p>Members pick classes once, or put them on AutoBook to be booked every week. When booking opens, ClassClaim books through the public schedule with the member's own email, joining a waitlist only if they allowed it. Members who'd rather book themselves can get a reminder the moment booking opens instead.</p>
@@ -2206,7 +2251,7 @@ function AdminGuide() {
       ${gCard("red", "Limits on popular classes", "On classes that fill within about an hour, only half the spots (adjustable) can be booked by AutoBook. The rest stay open for people booking by hand.")}
       ${gCard("purple", "Monthly check-in", "On the 1st, members confirm the weekly classes they still want. Anything not confirmed by the 5th is paused.")}
       ${gCard("yellow", "Giving spots back is easy", `The evening email, morning email and 30-minute reminder each have a "Can't make it" button that cancels and frees the spot.`)}
-      ${gCard("blue", "No special access", "The same public schedule and rules as everyone, with requests labeled ClassClaim.cc. Members are approved by hand.")}
+      ${gCard("blue", "No special access", `The same public schedule and rules as everyone, with requests labeled ClassClaim.cc. ${approval ? "Members are approved by hand." : "Members join with their own Monon class account."}`)}
       ${gCard("teal", "An off switch", "One switch pauses all booking, syncing and cancelling instantly, for example if the Monon Center asks.")}
     </div>
 
@@ -2220,7 +2265,7 @@ function AdminGuide() {
 
     <h2>Admin tools</h2>
     <div class="guide-cards">
-      ${gCard("blue", "Members and approvals", "Approve new members (admins are notified when someone is waiting), and mark trusted members who skip the check-in.")}
+      ${gCard("blue", "Members and approvals", "Choose whether new members need approval (admins are notified either way), remove a member if needed, and mark trusted members who skip the check-in.")}
       ${gCard("green", "Fair-use settings", "The weekly limit, the share of spots on popular classes, and which classes are limited, suggested by how fast they fill.")}
       ${gCard("red", "Controls and tests", "Pause all booking, switch the AI coach on or off, and send test emails and notifications.")}
     </div>
@@ -2277,7 +2322,7 @@ function AuthScreen({ backend }) {
     setState({ step: "busy" });
     try {
       const r = await backend.start(email.trim(), useName ? username.trim() : "", inviteCode());
-      setState({ step: r.status, name: r.name });
+      setState({ step: r.status, name: r.name, joined: r.joined });
     } catch (err) {
       setState({ step: "form", error: err.message });
     }
@@ -2299,7 +2344,8 @@ function AuthScreen({ backend }) {
   if (state.step === "link_sent") {
     body = html`
       <div class="auth-icon good"><${Icon} name="check" size=${26} /></div>
-      <h1>Check your email</h1>
+      <h1>${state.joined ? `You're in${first ? `, ${first}` : ""}!` : "Check your email"}</h1>
+      ${state.joined && html`<p>We found your Monon Community Center account${state.name ? html` (<b>${state.name}</b>)` : ""} and your ClassClaim account is ready.</p>`}
       <p>We sent a sign-in email to <b>${email.trim()}</b>. Enter the 6-digit code from it here, or tap its link on this device. Either way, this device stays signed in from then on.</p>
       <form onSubmit=${verify} class="form">
         <label>6-digit code

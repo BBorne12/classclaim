@@ -126,6 +126,8 @@ export async function createBackend(cfg) {
     emailPeek: (token) => call("email_peek", { token }),
     emailApply: (token) => call("email_apply", { token }),
     setBookingPaused: (value) => q(sb.from("app_settings").update({ booking_paused: value, updated_at: new Date().toISOString() }).eq("id", 1)),
+    setRequireApproval: (value) => q(sb.from("app_settings").update({ require_approval: value, updated_at: new Date().toISOString() }).eq("id", 1)),
+    removeMember: (id) => call("remove_member", { id }),
     adminStats: () => q(sb.rpc("admin_stats")),
     coachAdmin: () => call("coach_admin"),
     adminInsights: () => q(sb.rpc("admin_insights")),
@@ -164,7 +166,7 @@ export async function createBackend(cfg) {
     setNotify: (id, value) => q(sb.from("profiles").update({ notify_email: value }).eq("id", id)),
     listAccessRequests: () => q(sb.from("access_requests").select("*").order("created_at", { ascending: false }).limit(100)),
     decideRequest: (id, approve) => call("decide", { id, approve, redirect_to: appUrl }),
-    listMembers: () => q(sb.from("profiles").select("*").order("created_at")),
+    listMembers: () => q(sb.from("profiles").select("*").order("created_at", { ascending: false })),
   };
 }
 
@@ -358,7 +360,7 @@ function createDemoBackend() {
       save();
       return clone({ profile: data.profile, classes: data.classes, requests: data.requests, rules: data.rules, changes: data.changes, status: data.status,
         reminders: data.reminders.filter((x) => x.status !== "sent"), reminderRules: data.reminderRules,
-        pending: data.access.filter((r) => r.status === "pending"), settings: data.settings ?? { show_support: false },
+        pending: data.access.filter((r) => r.status === "pending"), settings: data.settings ?? { show_support: false, require_approval: false },
         ahead: data.requests.filter((r) => r.status === "waitlisted").map((r) => ({ slot_id: r.slot_id, ahead: r.slot_id % 3 })),
         history: demoHistory(), limits: data.limited.map(limitStatus), coach: demoCoach(), coachSkips: data.coachSkips ?? [],
         invitees: [{ name: "Riley", joined: new Date(Date.now() - 20 * 86400e3).toISOString() }] });
@@ -465,6 +467,8 @@ function createDemoBackend() {
     async addCoachSkip(skip) { await new Promise((r) => setTimeout(r, 600)); (data.coachSkips ??= []).push({ id: uid(), created_at: now().toISOString(), ...skip }); save(); },
     async removeCoachSkip(id) { await new Promise((r) => setTimeout(r, 400)); data.coachSkips = (data.coachSkips ?? []).filter((k) => k.id !== id); save(); },
     async setBookingPaused(value) { data.settings = { ...(data.settings ?? {}), booking_paused: value }; },
+    async setRequireApproval(value) { data.settings = { ...(data.settings ?? {}), require_approval: value }; },
+    async removeMember() { throw new Error("Members can't be removed in the demo."); },
     // Pretend history: the demo's classes repeated over past weeks with made-up (steady) numbers.
     async adminInsights() {
       await ensure();
@@ -551,6 +555,11 @@ function createDemoBackend() {
       Object.assign(r, { status: approve ? "approved" : "rejected", decided_at: now().toISOString(), decided_by: "demo" });
       return { status: r.status };
     },
-    async listMembers() { return [clone(data.profile)]; },
+    async listMembers() {
+      const ago = (d) => new Date(Date.now() - d * 86400e3).toISOString();
+      return [clone(data.profile),
+        { id: "demo-riley", email: "riley@example.com", full_name: "Riley Park", is_admin: false, trusted: false, linked_at: ago(1), created_at: ago(20) },
+        { id: "demo-morgan", email: "morgan@example.com", full_name: "Morgan Lee", is_admin: false, trusted: true, linked_at: ago(3), created_at: ago(60) }];
+    },
   };
 }
