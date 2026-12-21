@@ -107,11 +107,16 @@ function drawRig(ctx, r, eyes) {
 // Poses and props
 
 // One running frame; the phase moves one stride per 2π. amt 0 → standing still.
+// A jog: long strides, the foot lifts through the swing (heel flicking up behind first), and the hip
+// rises and falls smoothly once per step, highest when the legs are spread.
 function runP(ph, amt = 1) {
-  const leg = (q) => [8 * Math.sin(q) * amt, -7 * Math.max(0, Math.cos(q)) * amt];
-  const arm = (q) => [3 - 8 * Math.sin(q) * amt, lerp(-25.5, -31 + 3 * Math.cos(q), amt)];
-  const bob = 1.5 * Math.abs(Math.cos(ph)) * amt;
-  return { v: "s", hip: [2 * amt, HIP + 1.5 * amt - bob], lean: 0.04 + 0.2 * amt, fL: leg(ph), fR: leg(ph + Math.PI), hL: arm(ph), hR: arm(ph + Math.PI), ep: [[-1, 0.8], [-1, 0.8]] };
+  const leg = (q) => {
+    const up = Math.max(0, (Math.cos(q) + 0.2) / 1.2);
+    return [12 * Math.sin(q) * amt, -10 * up * up * (1 - 0.35 * Math.sin(q)) * amt];
+  };
+  const arm = (q) => [3 - 9 * Math.sin(q) * amt, lerp(-25.5, -31 + 2.5 * Math.cos(q), amt)];
+  const s = Math.sin(ph), bob = 2.2 * s * s * amt;
+  return { v: "s", hip: [2 * amt, HIP + 3 * amt - bob], lean: 0.04 + 0.14 * amt, fL: leg(ph), fR: leg(ph + Math.PI), hL: arm(ph), hR: arm(ph + Math.PI), ep: [[-1, 0.8], [-1, 0.8]] };
 }
 
 // Knees up, in place. size 1 = high knees, smaller for marching.
@@ -514,7 +519,7 @@ export function cameo(stage, kind) {
   let fig = null, box = null, react = null, segs = [], si = 0, segT = 0, raf = 0, last = 0, closing = false, done = false;
 
   // --- Building the run of segments.
-  const RUN = 190; // his running speed, units/s
+  const RUN = 155, STRIDE = 12; // his jogging speed (units/s) and distance per radian of stride
   const runTo = (to) => {
     const D = W2() + 30, dist = to + D, slow = 30;
     const dur = (dist - slow) / RUN + (2 * slow) / RUN;
@@ -525,7 +530,7 @@ export function cameo(stage, kind) {
         let x, amt = 1;
         if (t < tc) x = -D + RUN * t;
         else { const u = clamp((t - tc) / (dur - tc)); x = -D + (dist - slow) + slow * (1 - (1 - u) * (1 - u)); amt = 1 - u; }
-        const ph = (x + D) / 5.5;
+        const ph = (x + D) / STRIDE;
         return { p: mix(runP(ph, Math.max(amt, 0.35)), SIDE, clamp(1 - amt / 0.35)), x };
       },
     };
@@ -539,7 +544,7 @@ export function cameo(stage, kind) {
         const ta = (2 * ramp) / RUN;
         const d = t < ta ? ramp * (t / ta) * (t / ta) : ramp + RUN * (t - ta);
         const amt = clamp(0.35 + t / ta);
-        return { p: mix(SIDE, runP(d / 5.5, Math.min(1, amt)), clamp(t / 0.15)), x: from + d };
+        return { p: mix(SIDE, runP(d / STRIDE, Math.min(1, amt)), clamp(t / 0.15)), x: from + d };
       },
     };
   };
