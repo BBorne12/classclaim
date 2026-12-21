@@ -57,7 +57,7 @@ export async function createBackend(cfg) {
       sb.auth.onAuthStateChange((_event, session) => cb(session));
     },
     // Welcome screen: sends a sign-in link if approved, otherwise files or reports an access request.
-    start: (email, username) => call("start", { email, username: username || undefined, redirect_to: appUrl }),
+    start: (email, username, invite) => call("start", { email, username: username || undefined, invite: invite || undefined, redirect_to: appUrl }),
     signOut: () => sb.auth.signOut(),
     verifyCode: async (email, token) => { const { error } = await sb.auth.verifyOtp({ email, token, type: "email" }); if (error) throw error; },
 
@@ -65,7 +65,7 @@ export async function createBackend(cfg) {
       const { data: { user } } = await sb.auth.getUser();
       const since = new Date(Date.now() - 8 * 86400e3).toISOString();
       const changesSince = new Date(Date.now() - 30 * 86400e3).toISOString();
-      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history, newBadges, limits, coach, coachSkips, classDays] = await Promise.all([
+      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history, newBadges, limits, coach, coachSkips, classDays, invitees] = await Promise.all([
         q(sb.from("profiles").select("*").eq("id", user.id).single()),
         fetchAll(() => sb.from("classes").select("*").gte("starts_at", since).order("starts_at").order("slot_id")),
         fetchAll(() => sb.from("requests").select("*").eq("user_id", user.id).order("created_at")),
@@ -92,9 +92,11 @@ export async function createBackend(cfg) {
         q(sb.from("coach_skips").select("*").eq("user_id", user.id).order("created_at")).catch(() => []),
         // Every date with classes, so holiday closures don't break streaks (extra; never blocks loading).
         q(sb.rpc("class_days")).catch(() => null),
+        // Friends who joined from this member's invite link (extra; never blocks loading).
+        q(sb.rpc("my_invitees")).catch(() => []),
       ]);
       return { profile, classes, requests, rules, changes, status, pending, settings: settings ?? {}, ahead: ahead ?? [],
-        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [], newBadges: newBadges ?? [], limits: limits ?? [], coach: coach ?? null, coachSkips: coachSkips ?? [], classDays };
+        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [], newBadges: newBadges ?? [], limits: limits ?? [], coach: coach ?? null, coachSkips: coachSkips ?? [], classDays, invitees: invitees ?? [] };
     },
 
     link: () => call("link"),
@@ -210,7 +212,7 @@ function createDemoBackend() {
       limitWaits: saved?.limitWaits ?? [],
       limited: pickLimited(classes),
       access: [
-        { id: "a1", email: "sam@example.com", full_name: "Sam Rivera", status: "pending", created_at: new Date(Date.now() - 2 * 3600e3).toISOString() },
+        { id: "a1", email: "sam@example.com", full_name: "Sam Rivera", status: "pending", invited_by: "demo", created_at: new Date(Date.now() - 2 * 3600e3).toISOString() },
         { id: "a2", email: "jo@example.com", full_name: "Jo Kim", supersaas_login: "jokim22", status: "pending", created_at: new Date(Date.now() - 27 * 3600e3).toISOString() },
       ],
       status: { last_sync_at: new Date(Date.now() - 12 * 60e3).toISOString(), last_sync_ok: true, lead_hours: demo.lead_hours, class_count: classes.length },
@@ -357,7 +359,8 @@ function createDemoBackend() {
         reminders: data.reminders.filter((x) => x.status !== "sent"), reminderRules: data.reminderRules,
         pending: data.access.filter((r) => r.status === "pending"), settings: data.settings ?? { show_support: false },
         ahead: data.requests.filter((r) => r.status === "waitlisted").map((r) => ({ slot_id: r.slot_id, ahead: r.slot_id % 3 })),
-        history: demoHistory(), limits: data.limited.map(limitStatus), coach: demoCoach(), coachSkips: data.coachSkips ?? [] });
+        history: demoHistory(), limits: data.limited.map(limitStatus), coach: demoCoach(), coachSkips: data.coachSkips ?? [],
+        invitees: [{ name: "Riley", joined: new Date(Date.now() - 20 * 86400e3).toISOString() }] });
     },
     async link() { return { full_name: data.profile.full_name, mine: [] }; },
     async setMononLogin(username) {

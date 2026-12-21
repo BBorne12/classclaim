@@ -1731,7 +1731,7 @@ async function setMononLogin(me: Profile, raw: unknown) {
 }
 
 // The welcome screen: what should happen for this email?
-async function start(email: unknown, redirectTo: unknown, username?: unknown) {
+async function start(email: unknown, redirectTo: unknown, username?: unknown, invite?: unknown) {
   if (!isEmail(email)) throw new HttpError(400, "Please enter a valid email address.");
   const addr = email.trim().toLowerCase();
 
@@ -1761,7 +1761,13 @@ async function start(email: unknown, redirectTo: unknown, username?: unknown) {
       ? "We couldn't find a Monon class account with that username. Use the exact username you sign in with on the Monon schedule."
       : "We couldn't find a Monon class account for that email. If you sign in to the Monon schedule with a username, tap \"I use a username\" and enter it.");
   }
-  const { error } = await db.from("access_requests").insert({ email: addr, full_name: fullName, supersaas_login: login });
+  // Came from a member's invite link? Remember who, so they can see their friend joined.
+  let invitedBy: string | null = null;
+  if (typeof invite === "string" && /^[0-9a-f]{8}$/i.test(invite)) {
+    const { data: inviter } = await db.from("profiles").select("id").eq("invite_code", invite.toLowerCase()).maybeSingle();
+    invitedBy = inviter?.id ?? null;
+  }
+  const { error } = await db.from("access_requests").insert({ email: addr, full_name: fullName, supersaas_login: login, invited_by: invitedBy });
   if (error && !/duplicate/i.test(error.message)) throw new HttpError(500, error.message);
   if (!error) await notifyAdminsOfRequest(fullName, addr, login).catch((e) => console.error("admin notice failed", e));
   return { status: "requested", name: fullName };
@@ -1822,7 +1828,7 @@ Deno.serve(async (req) => {
       }
       return json(await sync());
     }
-    if (action === "start") return json(await start(body.email, body.redirect_to, body.username));
+    if (action === "start") return json(await start(body.email, body.redirect_to, body.username, body.invite));
     if (action === "digest") return json(await digest());
     // Safe to trigger: it only writes notes for members whose classes changed since last time.
     if (action === "coach") return json(await coach());

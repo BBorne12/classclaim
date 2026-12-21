@@ -855,3 +855,9 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .hammock { position: relative; height: 56px; margin: -6px -2px 4px; color: var(--text); }
 .sync-run { position: absolute; left: 0; right: 0; bottom: 0; height: 46px; pointer-events: none; overflow: hidden; color: var(--text); }
 .invite .mascot-stage { margin-top: 4px; }
+.notice.good { background: var(--good-soft); color: var(--good); }
+.notice.good > span { flex: 1; }
+.notice.good b { font-weight: 700; }
+.notice.good .btn { color: inherit; padding: 4px 6px; }
+.friend-five { position: relative; max-width: 280px; margin: 0 auto 2px; }
+.invite .invitees { margin-top: 6px; }

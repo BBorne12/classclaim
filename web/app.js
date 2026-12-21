@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261221a";
-import { computeBadges } from "./badges.js?v=20261221a";
+import { createBackend } from "./backend.js?v=20261221d";
+import { computeBadges } from "./badges.js?v=20261221d";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -619,8 +619,14 @@ function weeklyNote(c, lim, now) {
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261221a";
+const MASCOT_JS = "./mascot.js?v=20261221d";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
+try {
+  const code = new URLSearchParams(location.search).get("invite");
+  if (code && /^[0-9a-f]{8}$/i.test(code)) localStorage.setItem("cc.invite", code.toLowerCase());
+} catch { /* private mode */ }
+const inviteCode = () => { try { return localStorage.getItem("cc.invite") || ""; } catch { return ""; } };
 const mascotForced = () => /[?&]mascot\b/.test(location.search);
 function mascotTurn(spot = "class", odds = 0.2, cap = 8) {
   if (!mascotOK()) return false;
@@ -642,6 +648,32 @@ function useMascot(ref, go, start, delay = 0) {
     return () => { gone = true; clearTimeout(t); off?.(); };
   }, [go]);
 }
+// A friend joined from your invite link: a card with a high-five, once per new friend on this device.
+function FriendJoined({ data }) {
+  const [fresh, setFresh] = useState(() => {
+    if (/[?&]mascot=joined\b/.test(location.search)) return (data.invitees ?? []).slice(-1);
+    const seen = (() => { try { return localStorage.getItem("cc.friendJoined") || ""; } catch { return "~"; } })();
+    const recent = Date.now() - 14 * 86400e3;
+    const list = (data.invitees ?? []).filter((f) => f.joined > seen && new Date(f.joined) > recent);
+    const last = (data.invitees ?? []).map((f) => f.joined).sort().at(-1);
+    try { if (last && last > seen) localStorage.setItem("cc.friendJoined", last); } catch { /* private mode */ }
+    return list;
+  });
+  const stage = useRef(null);
+  useMascot(stage, fresh.length > 0 && mascotOK(), (m, el) => m.cameo(el, "highfive"), 500);
+  if (!fresh.length) return null;
+  const names = fresh.map((f) => f.name || "A friend");
+  const who = names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
+  return html`
+    <div class="friend-joined">
+      <div class="friend-five"><div class="mascot-stage" ref=${stage}></div></div>
+      <div class="notice good">
+        <${Icon} name="userPlus" /><span><b>${who}</b> joined ClassClaim from your invite.</span>
+        <button class="btn btn-ghost btn-sm" aria-label="Dismiss" onClick=${() => setFresh([])}><${Icon} name="x" size=${14} /></button>
+      </div>
+    </div>`;
+}
+
 // A small appearance in an empty list: a shrug, a stretch or calm. About half the time.
 function EmptyMascot({ kind }) {
   const ref = useRef(null);
@@ -984,7 +1016,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261221a").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261221d").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -1733,6 +1765,7 @@ function RequestsView({ backend, toast, onChange, settings, run, busy }) {
   const decided = list.filter((r) => r.status !== "pending" && r.decided_by).slice(0, 15);
   const names = pending.slice(0, 3).map((r) => r.full_name || r.email).join(", ") + (pending.length > 3 ? `, and ${pending.length - 3} more` : "");
   const trusted = members.filter((m) => m.trusted && !m.is_admin).length;
+  const inviter = (r) => { const m = r.invited_by && members.find((x) => x.id === r.invited_by); return m ? m.full_name || m.email : null; };
   const close = () => setOpen(null);
   return html`
     <section class="admin admin-home">
@@ -1764,7 +1797,7 @@ function RequestsView({ backend, toast, onChange, settings, run, busy }) {
             ${pending.map((r) => html`
               <li key=${r.id} class="request">
                 <div class="avatar">${(r.full_name || r.email)[0].toUpperCase()}</div>
-                <div class="list-main"><b>${r.full_name || "Name not found"}</b><span>${r.email}</span>${r.supersaas_login && html`<span>Monon username: ${r.supersaas_login}</span>`}<span class="fine">Asked ${ago(r.created_at)}</span></div>
+                <div class="list-main"><b>${r.full_name || "Name not found"}</b><span>${r.email}</span>${r.supersaas_login && html`<span>Monon username: ${r.supersaas_login}</span>`}<span class="fine">Asked ${ago(r.created_at)}${inviter(r) ? ` · invited by ${inviter(r)}` : ""}</span></div>
                 <div class="request-actions">
                   <button class="btn btn-primary btn-sm" disabled=${busyId === r.id} onClick=${() => decide(r, true)}><${Icon} name="check" size=${14} />Approve</button>
                   <button class="btn btn-ghost btn-sm" disabled=${busyId === r.id} onClick=${() => decide(r, false)}>Reject</button>
@@ -1805,8 +1838,9 @@ function InviteView({ data, toast }) {
   const [email, setEmail] = useState("");
   const me = data.profile.full_name?.split(" ")[0] || "A friend";
   const subject = `${me} invited you to ClassClaim`;
+  const link = data.profile.invite_code ? `${SITE}?invite=${data.profile.invite_code}` : SITE;
   const body = `Hi! I've been using ClassClaim to book Monon Community Center fitness classes automatically, the moment booking opens.\n\n` +
-    `To join, go to ${SITE} and enter the same email you use to sign up for Monon classes. Once you're approved you'll get a sign-in link by email.\n\n` +
+    `To join, go to ${link} and enter the same email you use to sign up for Monon classes. Once you're approved you'll get a sign-in link by email.\n\n` +
     `You can also try the demo while you wait.`;
   const stage = useRef(null);
   const [five, setFive] = useState(0);
@@ -1816,11 +1850,12 @@ function InviteView({ data, toast }) {
     if (mascotOK() && (first || mascotTurn("invite", 0.5, 2))) setFive((n) => n + 1);
   };
   useMascot(stage, five, (m, el) => m.cameo(el, "highfive"), 250);
+  const joined = [...(data.invitees ?? [])].reverse();
   const mailto = (to) => `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   const share = async () => {
     highFive();
     if (navigator.share) {
-      try { await navigator.share({ title: "ClassClaim", text: body, url: SITE }); } catch { /* closed */ }
+      try { await navigator.share({ title: "ClassClaim", text: body }); } catch { /* closed */ }
     } else {
       await navigator.clipboard.writeText(`${body}\n`);
       toast("Invite message copied. Paste it into a text or chat.", "good");
@@ -1839,6 +1874,13 @@ function InviteView({ data, toast }) {
       </form>
       <div class="or"><span>or</span></div>
       <button class="btn btn-soft btn-block" onClick=${share}><${Icon} name="copy" />Share by text or chat</button>
+      ${joined.length > 0 && html`
+        <h3 class="sub-head">Friends who joined</h3>
+        <ul class="list list-compact invitees">
+          ${joined.map((f, i) => html`<li key=${i}><div class="avatar">${(f.name || "F")[0].toUpperCase()}</div>
+            <div class="list-main"><b>${f.name || "A friend"}</b><span>Joined ${ago(f.joined)}</span></div></li>`)}
+        </ul>`}
+      <p class="fine">Your invite links are personal, so when a friend joins from one, you'll see it here.</p>
     </section>`;
 }
 
@@ -2187,7 +2229,7 @@ function AuthScreen({ backend }) {
     e.preventDefault();
     setState({ step: "busy" });
     try {
-      const r = await backend.start(email.trim(), useName ? username.trim() : "");
+      const r = await backend.start(email.trim(), useName ? username.trim() : "", inviteCode());
       setState({ step: r.status, name: r.name });
     } catch (err) {
       setState({ step: "form", error: err.message });
@@ -2545,6 +2587,7 @@ function App({ backend }) {
         ${linking.state === "busy" ? html`<div class="spinner sm"></div> Connecting to your SuperSaaS account…`
           : html`<${Icon} name="alert" /> ${linking.message} <button class="btn btn-ghost btn-sm" onClick=${() => setLoginDlg(true)}>Set username</button> <button class="btn btn-ghost btn-sm" onClick=${() => setLinking(null) || reload()}>Retry</button>`}
       </div>`}
+      <${FriendJoined} data=${data} />
       ${page === "plan" ? html`<${PlanView} data=${data} now=${now} onOpen=${setOpenSlot} actions=${actions} busy=${busy} />`
         : page === "changes" ? html`<${ChangesView} data=${data} onOpen=${setOpenSlot} />`
         : page === "badges" ? html`<${BadgesView} data=${data} />`
