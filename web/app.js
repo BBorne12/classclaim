@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220v";
-import { computeBadges } from "./badges.js?v=20261220v";
+import { createBackend } from "./backend.js?v=20261221a";
+import { computeBadges } from "./badges.js?v=20261221a";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -467,6 +467,9 @@ function ScheduleView({ data, now, onOpen, filters, setFilters }) {
     if (Math.abs(dx) > 60 && Math.abs(dx) > 1.5 * Math.abs(dy)) stepDay(dx < 0 ? 1 : -1);
   };
   const dayCount = byDay.get(day)?.length ?? 0;
+  const filtering = !!(filters.q.trim() || filters.formats.size || filters.mine);
+  const classDates = useMemo(() => new Set(data.classes.map((c) => c.local_date)), [data]);
+  const closed = (d) => d >= firstDate && d <= lastDate && !classDates.has(d);
 
   const toggleFormat = (k) => {
     const s = new Set(filters.formats);
@@ -512,6 +515,7 @@ function ScheduleView({ data, now, onOpen, filters, setFilters }) {
         </div>
       </div>
 
+      ${filtering && shown.length === 0 && html`<div class="empty no-match" key=${"nm" + week}><${EmptyMascot} kind="shrug" />No classes this week match your search or filters.</div>`}
       <div class="week" onTouchStart=${onTouchStart} onTouchEnd=${onTouchEnd}>
         ${days.map((d) => html`
           <div class="day ${d === day ? "on" : ""} ${d < today ? "is-past" : ""}" key=${d}>
@@ -519,7 +523,7 @@ function ScheduleView({ data, now, onOpen, filters, setFilters }) {
               <span>${SHORT_DAYS[weekdayOf(d)]}</span><b>${Number(d.slice(8))}</b><small>${ymdLabel(d, { month: "short" })}</small>
             </div>
             <div class="day-list">
-              ${byDay.get(d).length === 0 && html`<div class="empty-day">No classes</div>`}
+              ${byDay.get(d).length === 0 && html`<div class="empty-day">${closed(d) && html`<${Hammock} ymd=${d} key=${d} />`}No classes</div>`}
               ${byDay.get(d).map((c) => html`<${ClassCard} key=${c.slot_id} c=${c} now=${now}
                   req=${data.reqBySlot.get(c.slot_id)} rule=${data.ruleByKey.get(ruleKey(c.name, c.weekday, c.local_time))}
                   remind=${data.remBySlot.get(c.slot_id)} onOpen=${onOpen} />`)}
@@ -612,17 +616,44 @@ function weeklyNote(c, lim, now) {
   return `Popular class: all ${cap} weekly AutoBook spots are taken. Get notified when one opens.`;
 }
 
-// Whether the stick figure comes out this time: about one class in five, and never more than
-// eight in a row without him. Adding ?mascot to the address brings him every time.
-function mascotTurn() {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
-  if (/[?&]mascot\b/.test(location.search)) return true;
+// The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
+// never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
+// (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
+const MASCOT_JS = "./mascot.js?v=20261221a";
+const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
+const mascotForced = () => /[?&]mascot\b/.test(location.search);
+function mascotTurn(spot = "class", odds = 0.2, cap = 8) {
+  if (!mascotOK()) return false;
+  if (mascotForced()) return true;
+  const key = spot === "class" ? "cc.mascotMiss" : `cc.mascotMiss.${spot}`;
   try {
-    const miss = Number(localStorage.getItem("cc.mascotMiss")) || 0;
-    const go = miss >= 8 || Math.random() < 0.2;
-    localStorage.setItem("cc.mascotMiss", go ? "0" : String(miss + 1));
+    const miss = Number(localStorage.getItem(key)) || 0;
+    const go = miss >= cap || Math.random() < odds;
+    localStorage.setItem(key, go ? "0" : String(miss + 1));
     return go;
-  } catch { return Math.random() < 0.2; }
+  } catch { return Math.random() < odds; }
+}
+// Plays him in ref's element once `go` is set: start(module, element) returns his cleanup.
+function useMascot(ref, go, start, delay = 0) {
+  useEffect(() => {
+    if (!go || !ref.current) return;
+    let off = null, gone = false;
+    const t = setTimeout(() => import(MASCOT_JS).then((m) => { if (!gone && ref.current) off = start(m, ref.current); }).catch(() => {}), delay);
+    return () => { gone = true; clearTimeout(t); off?.(); };
+  }, [go]);
+}
+// A small appearance in an empty list: a shrug, a stretch or calm. About half the time.
+function EmptyMascot({ kind }) {
+  const ref = useRef(null);
+  const [go] = useState(() => mascotTurn("empty", 0.5, 2));
+  useMascot(ref, go, (m, el) => m.emptyCameo(el, kind), 200);
+  return go ? html`<div class="empty-mascot" ref=${ref} aria-hidden="true"></div>` : null;
+}
+// A day with no classes at all: he naps in a hammock (Santa hat in December).
+function Hammock({ ymd }) {
+  const ref = useRef(null);
+  useMascot(ref, mascotOK(), (m, el) => m.hammock(el, { santa: ymd.slice(5, 7) === "12" }), 300);
+  return mascotOK() ? html`<div class="hammock" ref=${ref} aria-hidden="true"></div>` : null;
 }
 
 function ClassPanel({ c, data, now, busy, actions, onClose }) {
@@ -631,15 +662,31 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
   useModal(onClose);
   useSwipeToClose(sheet, onClose);
   // Now and then the stick figure runs out onto the AutoBook box and does a workout that fits the class.
-  const stage = useRef(null);
+  // And now and then he cheers when AutoBook goes on or the class gets booked.
+  const stage = useRef(null), playing = useRef(null);
+  const play = (kindOf, delay) => {
+    let gone = false, mine = null;
+    const t = setTimeout(() => import(MASCOT_JS).then((m) => {
+      if (gone || !stage.current) return;
+      playing.current?.();
+      mine = playing.current = m.cameo(stage.current, kindOf(m));
+    }).catch(() => {}), delay);
+    return () => { gone = true; clearTimeout(t); if (mine) { if (playing.current === mine) { mine(); playing.current = null; } } };
+  };
   useEffect(() => {
-    if (!c || !stage.current || !mascotTurn()) return;
-    let off = null, gone = false;
-    const wait = setTimeout(() => import("./mascot.js?v=20261220v")
-      .then((m) => { if (!gone && stage.current) off = m.cameo(stage.current, new URLSearchParams(location.search).get("mascot") || m.mascotKind(c.name, c.format)); })
-      .catch(() => {}), 650);
-    return () => { gone = true; clearTimeout(wait); off?.(); };
+    if (!c || !mascotTurn()) return;
+    return play((m) => new URLSearchParams(location.search).get("mascot") || m.mascotKind(c.name, c.format), 650);
   }, [c?.slot_id]);
+  const good = c ? [!!data.ruleByKey.get(ruleKey(c.name, c.weekday, c.local_time))?.active,
+    ["booked", "scheduled"].includes(classState(c, data.reqBySlot.get(c.slot_id), now))] : [false, false];
+  const was = useRef(null);
+  const [cheer, setCheer] = useState(0);
+  useEffect(() => {
+    const before = was.current;
+    was.current = { slot: c?.slot_id, good };
+    if (before?.slot === c?.slot_id && good.some((g, i) => g && !before.good[i]) && mascotTurn("cheer", 0.34, 4)) setCheer((n) => n + 1);
+  }, [c?.slot_id, good[0], good[1]]);
+  useEffect(() => { if (cheer) return play(() => "celebrate", 250); }, [cheer]);
   if (!c) return null;
   const req = data.reqBySlot.get(c.slot_id);
   const rule = data.ruleByKey.get(ruleKey(c.name, c.weekday, c.local_time));
@@ -813,11 +860,15 @@ const COACH_GOALS = ["Strength", "Cardio", "Yoga and stretch", "Water", "Low imp
 function CoachLine({ data, onOpen, actions, busy }) {
   const n = data.coach?.notes?.[0];
   const [open, setOpen] = useState(false);
+  // Now and then he's on the tile too: whistle, a point at today's note, thumbs up, clipboard.
+  const tile = useRef(null), spot = useRef(null);
+  const [guy] = useState(() => mascotTurn("coach", 0.25, 6));
+  useMascot(spot, guy && !!n?.line, (m, el) => m.coachCameo(el, tile.current), 450);
   if (data.settings?.coach_enabled === false || !n?.line) return null;
   const hasPick = n.suggestion && n.suggestion_slot != null && data.classes.some((c) => c.slot_id === n.suggestion_slot);
   const extra = [n.heads_up && "heads-up", hasPick && "idea"].filter(Boolean);
   return html`
-    <button class="coach-tile" onClick=${() => setOpen(true)} aria-haspopup="dialog" aria-label=${"Your ClassClaim Coach: " + n.line.replace(/[.!?]?$/, ".") + " Open for more."}>
+    <button class="coach-tile ${guy ? "has-mascot" : ""}" ref=${tile} onClick=${() => setOpen(true)} aria-haspopup="dialog" aria-label=${"Your ClassClaim Coach: " + n.line.replace(/[.!?]?$/, ".") + " Open for more."}>
       <span class="coach-badge" aria-hidden="true"><${Icon} name="sparkle" size=${18} /></span>
       <span class="coach-tile-body">
         <span class="coach-title">Your ClassClaim Coach</span>
@@ -829,6 +880,7 @@ function CoachLine({ data, onOpen, actions, busy }) {
           <span class="coach-open">Read more<${Icon} name="chevR" size=${15} /></span>
         </span>
       </span>
+      ${guy && html`<span class="coach-mascot" ref=${spot} aria-hidden="true"></span>`}
     </button>
     ${open && html`<${CoachDialog} data=${data} n=${n} onOpen=${onOpen} actions=${actions} busy=${busy} onClose=${() => setOpen(false)} />`}`;
 }
@@ -932,7 +984,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261220v").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261221a").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -977,6 +1029,18 @@ function BadgesView({ data }) {
   const earned = b.badges.filter((x) => x.earned), rest = b.badges.filter((x) => !x.earned);
   const nice = (ymd) => ymd ? ymdLabel(ymd, { month: "short", day: "numeric", year: ymd.slice(0, 4) === String(new Date().getFullYear()) ? undefined : "numeric" }) : "";
   const isNew = (x) => (data.newBadges ?? []).some((a) => a.badge === x.id);
+  const stage = useRef(null);
+  const [medal] = useState(() => {
+    if (!mascotOK()) return false;
+    if (/[?&]mascot=badge\b/.test(location.search)) return true;
+    const fresh = (data.newBadges ?? []).map((a) => a.awarded_at).sort().at(-1);
+    try {
+      if (!fresh || fresh <= (localStorage.getItem("cc.mascotBadge") || "")) return false;
+      localStorage.setItem("cc.mascotBadge", fresh);
+      return true;
+    } catch { return false; }
+  });
+  useMascot(stage, medal, (m, el) => m.cameo(el, "badge"), 600);
   const card = (x) => html`
     <li class="badge-card ${x.earned ? "earned" : ""}" key=${x.id}>
       <div class="badge-emoji" aria-hidden="true">${x.emoji}</div>
@@ -991,6 +1055,7 @@ function BadgesView({ data }) {
     <section class="badges-page">
       <h2>Badges</h2>
       <p class="lede">Just for fun, and just for you: nobody else sees these.</p>
+      <div class="mascot-stage" ref=${stage}></div>
       <div class="streak-card">
         <div class="streak-big"><span class="streak-flame ${current > 0 ? "" : "cold"}">🔥</span><b>${current}</b><span>week${current === 1 ? "" : "s"} in a row</span></div>
         <div class="streak-week">
@@ -1101,7 +1166,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
 
     ${open === "coming" && html`<${TileCard} icon="calendar" title="Coming up" sub=${coming.length ? plural(coming.length, "class", "classes") : "Nothing yet"} onClose=${close}>
       <div class="plan-card">
-        ${coming.length === 0 && html`<div class="empty">Nothing booked or scheduled yet.</div>`}
+        ${coming.length === 0 && html`<div class="empty"><${EmptyMascot} kind="stretch" />Nothing booked or scheduled yet.</div>`}
         ${days.map(({ ymd, items }) => {
           const [head, sub] = dayHead(ymd);
           return html`
@@ -1134,7 +1199,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
           if (ck.exempt) return html`<p class="fine checkin-line"><${Icon} name="check" size=${13} />${data.profile.is_admin ? "Admin" : "Trusted"} account: no monthly check-in needed.</p>`;
           return html`<p class="fine checkin-line"><${Icon} name="check" size=${13} />Checked in.${ck.next ? ` Next check-in ${fDay.format(ck.next)} (in ${Math.max(1, Math.ceil((ck.next - now) / 86400e3))} days).` : ""}${data.profile.confirm_email === false && html` Email reminders are off. <a href="#/plan" onClick=${(e) => { e.preventDefault(); actions.setConfirmEmail(true); }}>Turn on</a>`}</p>`;
         })()}
-        ${data.rules.length === 0 && html`<div class="empty">No weekly classes yet. Open any class on the schedule and choose <b>AutoBook weekly</b>.</div>`}
+        ${data.rules.length === 0 && html`<div class="empty"><${EmptyMascot} kind="stretch" />No weekly classes yet. Open any class on the schedule and choose <b>AutoBook weekly</b>.</div>`}
         ${data.rules.map((r) => {
           const next = nextFor(r);
           const f = fmtInfo(next?.format);
@@ -1185,7 +1250,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
 
     ${open === "recent" && html`<${TileCard} icon="clock" title="Recent activity" sub="Your last 40 classes and changes" onClose=${close}>
       <div class="plan-card">
-        ${history.length === 0 && html`<div class="empty">No activity yet.</div>`}
+        ${history.length === 0 && html`<div class="empty"><${EmptyMascot} kind="stretch" />No activity yet.</div>`}
         <ul class="list list-compact">
           ${history.map((r) => html`
             <li key=${r.id} onClick=${() => see(r.slot_id)} style=${{ "--fc": fmtInfo(r.cls.format).color }}>
@@ -1227,7 +1292,7 @@ function ChangesView({ data, onOpen }) {
         </div>
         <button class="chip ${onlyMine ? "on" : ""}" onClick=${() => setOnlyMine(!onlyMine)}><${Icon} name="user" size=${13} />Only my classes</button>
       </div>
-      ${list.length === 0 && html`<div class="empty">No changes in the last 30 days.</div>`}
+      ${list.length === 0 && html`<div class="empty"><${EmptyMascot} kind="calm" />No changes in the last 30 days.</div>`}
       <ul class="list changes-list">
         ${list.map((ch) => html`
           <li key=${ch.id} class="change-${ch.kind}" onClick=${() => data.classBySlot.has(ch.slot_id) && onOpen(ch.slot_id)}>
@@ -1743,8 +1808,17 @@ function InviteView({ data, toast }) {
   const body = `Hi! I've been using ClassClaim to book Monon Community Center fitness classes automatically, the moment booking opens.\n\n` +
     `To join, go to ${SITE} and enter the same email you use to sign up for Monon classes. Once you're approved you'll get a sign-in link by email.\n\n` +
     `You can also try the demo while you wait.`;
+  const stage = useRef(null);
+  const [five, setFive] = useState(0);
+  const highFive = () => {
+    let first = false;
+    try { first = !localStorage.getItem("cc.mascotFive"); localStorage.setItem("cc.mascotFive", "1"); } catch { /* private mode */ }
+    if (mascotOK() && (first || mascotTurn("invite", 0.5, 2))) setFive((n) => n + 1);
+  };
+  useMascot(stage, five, (m, el) => m.cameo(el, "highfive"), 250);
   const mailto = (to) => `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   const share = async () => {
+    highFive();
     if (navigator.share) {
       try { await navigator.share({ title: "ClassClaim", text: body, url: SITE }); } catch { /* closed */ }
     } else {
@@ -1756,7 +1830,8 @@ function InviteView({ data, toast }) {
     <section class="invite">
       <h2>Invite a friend</h2>
       <p class="lede">Send them to <b>${SITE.replace(/^https?:\/\//, "").replace(/\/$/, "")}</b>. They enter the email they use for Monon classes, and once approved they get a sign-in link.</p>
-      <form class="form" onSubmit=${(e) => { e.preventDefault(); location.href = mailto(email.trim()); }}>
+      <div class="mascot-stage" ref=${stage}></div>
+      <form class="form" onSubmit=${(e) => { e.preventDefault(); highFive(); location.href = mailto(email.trim()); }}>
         <label>Their email
           <input type="email" required placeholder="friend@example.com" value=${email} onInput=${(e) => setEmail(e.target.value)} /></label>
         <button class="btn btn-primary"><${Icon} name="bell" />Send invite email</button>
@@ -2262,8 +2337,12 @@ function App({ backend }) {
   const push = usePush(backend);
   const [syncing, setSyncing] = useState(false);
   // Refresh the class schedule and this member's own bookings from the class site.
+  const [runner, setRunner] = useState(0);
+  const runRef = useRef(null);
+  useMascot(runRef, runner, (m, el) => m.syncRun(el, () => setRunner(0)), 50);
   const syncNow = async () => {
     setSyncing(true);
+    if (mascotTurn("sync", 0.34, 5)) setRunner((n) => n + 1);
     try {
       const [r] = await Promise.all([backend.syncNow(), backend.link()]);
       await reload();
@@ -2433,6 +2512,7 @@ function App({ backend }) {
           <span class="avatar">${(data.profile.full_name || data.profile.email)[0].toUpperCase()}</span>
         </button>
       </div>
+      ${runner > 0 && html`<div class="sync-run" ref=${runRef} key=${runner} aria-hidden="true"></div>`}
     </header>
       ${menu && menuPos && html`
         <div class="scrim" onClick=${() => setMenu(false)}></div>

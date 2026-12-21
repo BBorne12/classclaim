@@ -420,7 +420,81 @@ const MOVES = {
     },
     draw: (ctx) => drawChair(ctx),
   },
+
+  // --- Celebrations
+  cheer: { // two jumps with his arms up in a V, then fist pumps
+    dur: 3.0,
+    f(t) {
+      const V = P(FRONT, { hL: [-17, -61], hR: [17, -61], ep: [[-1, 0.2], [1, 0.2]] });
+      const crouch = P(FRONT, { hip: [0, -21], fL: [-5, 0], fR: [5, 0], hL: [-9, -24], hR: [9, -24], kp: [[-1, -0.3], [1, -0.3]] });
+      if (t < 1.5) {
+        const q = (t % 0.75) / 0.75;
+        if (q < 0.25) return { p: mix(FRONT, crouch, ease(q / 0.25)), eyes: true };
+        const u = (q - 0.25) / 0.75, air = Math.sin(Math.PI * u);
+        return { p: shift(mix(crouch, V, clamp(u * 3)), 0, -11 * air), eyes: true };
+      }
+      const u = t - 1.5, pump = osc(u, 0.38);
+      const p = P(FRONT, { ...HANDS_ON_HIPS, hR: V2([10, -44], [8, -64], pump), ep: [HANDS_ON_HIPS.ep[0], [1, 0.9]] });
+      return { p: mix(V, p, clamp(u / 0.2)), eyes: true };
+    },
+  },
+  medal: { // holds a medal up, then takes a bow
+    dur: 3.6,
+    f(t) {
+      const up = P(FRONT, { ...HANDS_ON_HIPS, hR: [19 + 1 * Math.sin(t * 7), -57], ep: [HANDS_ON_HIPS.ep[0], [1, 0.3]] });
+      const bow = P(SIDE, { hip: [-3, -25], lean: 0.85, hL: [6, -17], hR: [4, -17] });
+      return { p: seq(t, [[0, FRONT], [0.35, up], [2.1, up], [2.5, FRONT], [2.8, bow], [3.25, bow], [3.6, SIDE]]), eyes: t < 2.6 };
+    },
+    draw(ctx, t, fig) { drawMedal(ctx, fig.r.handR); },
+  },
 };
+
+function drawMedal(ctx, h) {
+  ctx.lineWidth = 1.5;
+  line(ctx, h, [h[0] - 2.6, h[1] + 6.4]);
+  line(ctx, h, [h[0] + 2.6, h[1] + 6.4]);
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(h[0], h[1] + 11, 5, 0, TAU); ctx.stroke();
+  ctx.beginPath(); ctx.arc(h[0], h[1] + 11, 1.9, 0, TAU); ctx.fill();
+}
+function drawThumb(ctx, h) {
+  ctx.lineWidth = 2.2;
+  ctx.beginPath(); ctx.arc(h[0], h[1], 1.6, 0, TAU); ctx.fill();
+  line(ctx, [h[0] - 0.4, h[1] - 1], [h[0] - 0.6, h[1] - 4.6]);
+}
+function drawClipboard(ctx, h, a = 1) {
+  ctx.save(); ctx.globalAlpha *= a;
+  const x = h[0] - 4.5, y = h[1] - 7;
+  ctx.fillStyle = ctx.paper; ctx.fillRect(x, y, 9, 11.5); ctx.fillStyle = ctx.strokeStyle;
+  ctx.lineWidth = 1.5; ctx.strokeRect(x, y, 9, 11.5);
+  ctx.lineWidth = 2.2; line(ctx, [x + 3, y], [x + 6, y]);
+  ctx.lineWidth = 1; line(ctx, [x + 2, y + 4], [x + 7, y + 4]); line(ctx, [x + 2, y + 6.5], [x + 7, y + 6.5]); line(ctx, [x + 2, y + 9], [x + 5.5, y + 9]);
+  ctx.restore();
+}
+function drawWhistle(ctx, h, head, t) {
+  ctx.beginPath(); ctx.arc(h[0] + 1.6, h[1] - 0.4, 1.7, 0, TAU); ctx.fill();
+  if (t < 0.25) return;
+  ctx.lineWidth = 1.2;
+  const k = 0.6 + 0.4 * Math.sin(t * 30);
+  for (const a of [-0.45, 0, 0.45]) {
+    const c = Math.cos(a), sn = Math.sin(a), r0 = 8, r1 = 8 + 4 * k;
+    line(ctx, [head[0] + c * r0, head[1] + 2.5 + sn * r0], [head[0] + c * r1, head[1] + 2.5 + sn * r1]);
+  }
+}
+function drawSanta(ctx, r) {
+  // Along the line from his neck to his head, so it sits right whether he's standing or lying down.
+  const dx = r.head[0] - r.neck[0], dy = r.head[1] - r.neck[1];
+  ctx.save();
+  ctx.translate(...r.head); ctx.rotate(Math.atan2(dx, -dy));
+  ctx.lineWidth = 1.5;
+  ctx.fillStyle = ctx.paper;
+  ctx.beginPath(); ctx.moveTo(-5.2, -4.2); ctx.quadraticCurveTo(0, -15, 8, -11.5); ctx.quadraticCurveTo(3, -8, 5.2, -4.2); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.fillRect(-6.4, -6, 12.8, 3.2); ctx.strokeRect(-6.4, -6, 12.8, 3.2);
+  ctx.fillStyle = ctx.strokeStyle;
+  ctx.beginPath(); ctx.arc(8.4, -11.4, 1.9, 0, TAU); ctx.fill();
+  ctx.restore();
+}
 
 // What each kind of class can do. Two are picked at random each time.
 const ROUTINES = {
@@ -433,6 +507,8 @@ const ROUTINES = {
   cardio: ["highKnees", "jacks", "disco"],
   dance: ["disco", "shake", "stepTouch"],
   seniors: ["chairRaise", "chairMarch", "march", "curls"],
+  celebrate: ["cheer"],
+  badge: ["medal"],
 };
 
 // The kind of workout for a class, from its name, or its color group if the name doesn't say.
@@ -511,8 +587,7 @@ export function cameo(stage, kind) {
   canvas.setAttribute("aria-hidden", "true");
   canvas.className = "mascot-canvas";
   stage.appendChild(canvas);
-  const style = getComputedStyle(panel);
-  const ink = style.color || "#111", paper = style.backgroundColor || "#fff";
+  const ink = getComputedStyle(panel).color || "#111", paper = opaqueBg(panel);
 
   const W2 = () => panel.clientWidth / 2 / s;
   const dir = Math.random() < 0.5 ? 1 : -1; // which way he travels across
@@ -626,6 +701,33 @@ export function cameo(stage, kind) {
         },
       },
     ];
+  } else if (kind === "highfive") {
+    // Two of them run in from each side, jump and high-five, then run back out.
+    const mirror = (o) => ({ ...o, buddy: { p: o.p, x: -(o.x || 0), y: o.y, flip: -1, eyes: o.eyes } });
+    const into = runTo(-14), out = runOff(0);
+    const reach = P(SIDE, { hL: [13.5, -62], hR: [-3, -27], ep: [[-1, 0.4], [-1, 0.6]] });
+    const crouch = P(SIDE, { hip: [0, -21], lean: 0.25, fL: [3, 0], fR: [-3, 0], hL: [4, -24], hR: [-2, -24], kp: [[1, -0.2], [1, -0.2]] });
+    segs = [
+      { dur: into.dur, f: (t) => mirror(into.f(t)) },
+      { // the high five
+        dur: 1.0,
+        f(t) {
+          if (t < 0.2) return mirror({ p: mix(SIDE, crouch, ease(t / 0.2)), x: -14 });
+          const u = clamp((t - 0.2) / 0.5), air = Math.sin(Math.PI * u);
+          let p = mix(crouch, reach, clamp(u * 2.5));
+          if (t > 0.7) p = mix(reach, SIDE, (t - 0.7) / 0.3);
+          const o = mirror({ p, x: -14, y: -10 * air, eyes: true });
+          if (u > 0.42 && u < 0.9) o.burst = (u - 0.42) / 0.48;
+          return o;
+        },
+      },
+      { dur: 0.7, f: () => mirror({ p: P(FRONT, { hR: [9, -44], ep: [[-1, 0.3], [1, 0.9]] }), x: -14, eyes: true }) },
+      { // and away: each goes back the way they came
+        dur: out.dur,
+        f(t) { const o = out.f(t); return { p: o.p, x: -14 - o.x, flip: -1, buddy: { p: o.p, x: 14 + o.x, flip: 1 } }; },
+      },
+    ];
+    st.ground = true;
   } else {
     let ids;
     if (kind === "sound") ids = ["bowl"];
@@ -727,9 +829,21 @@ export function cameo(stage, kind) {
       ctx.restore();
     }
 
+    if (st.ground) { ctx.globalAlpha = 0.35 * clamp(st.clock / 0.3); ctx.lineWidth = 1.2; line(ctx, [-75, 0], [75, 0]); ctx.globalAlpha = 1; }
     if (!fig || fig.hidden) { box = null; return; }
+    if (fig.burst != null) { // where the two hands meet
+      const a = fig.burst, r0 = 4 + 6 * a, len = 5 * Math.sin(Math.PI * a), cy = -68 + (fig.y || 0);
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < 8; i++) { const g = (i / 8) * TAU; line(ctx, [Math.cos(g) * r0, cy + Math.sin(g) * r0], [Math.cos(g) * (r0 + len), cy + Math.sin(g) * (r0 + len)]); }
+    }
+    if (fig.buddy) {
+      const b = fig.buddy;
+      ctx.save(); ctx.translate(b.x || 0, b.y || 0); ctx.scale(b.flip || 1, 1);
+      drawRig(ctx, rig(b.p), b.eyes); ctx.restore();
+    }
     ctx.save();
     ctx.translate(fig.x || 0, fig.y || 0);
+    if (fig.flip) ctx.scale(fig.flip, 1);
     if (fig.rot) { const pv = fig.piv || [0, HIP]; ctx.translate(...pv); ctx.rotate(fig.rot); ctx.translate(-pv[0], -pv[1]); }
     if (fig.lines) { ctx.lineWidth = 1.4; for (const [y, l] of [[-30, 10], [-20, 14], [-10, 8]]) line(ctx, [-26 - l, y], [-24, y]); }
     if (seg?.draw && !react) { ctx.globalAlpha = seg.prop ? alpha : 1; seg.draw(ctx, segT, fig); ctx.globalAlpha = 1; }
@@ -748,7 +862,7 @@ export function cameo(stage, kind) {
       if (st.water && Y > floor) continue;
       bx0 = Math.min(bx0, X); bx1 = Math.max(bx1, X); by0 = Math.min(by0, Y); by1 = Math.max(by1, Y);
     }
-    box = bx0 < Infinity ? [bx0 - 12, by0 - 14, bx1 + 12, by1 + 8] : null;
+    box = bx0 < Infinity && !fig.buddy ? [bx0 - 12, by0 - 14, bx1 + 12, by1 + 8] : null;
     ctx.restore();
   }
 
@@ -842,4 +956,221 @@ export function cameo(stage, kind) {
   setTimeout(() => { if (!done) { last = performance.now(); raf = requestAnimationFrame(frame); } }, 380);
 
   return () => { if (!done) finish(); stage.classList.remove("open"); };
+}
+
+// The page's solid background behind an element: the head is filled with it, so arms can pass behind.
+function opaqueBg(el) {
+  for (let e = el; e; e = e.parentElement) {
+    const m = getComputedStyle(e).backgroundColor.match(/^rgba?\(([^)]+)\)$/);
+    if (m) { const a = m[1].split(",").map(Number); if (a.length < 4 || a[3] >= 0.99) return `rgb(${a[0]}, ${a[1]}, ${a[2]})`; }
+  }
+  return matchMedia("(prefers-color-scheme: dark)").matches ? "#000" : "#fff";
+}
+
+// ---------------------------------------------------------------------------
+// Scenes: his other appearances around the app. Each plays on a canvas that fills `host`
+// (positioned by the page's CSS), with the floor `floor` px above its bottom edge.
+// segs: [{ dur, f(t, st) → { p, x, y, eyes, mark, over(ctx, r, t) }, draw(ctx, t) }].
+// hold: when the segments run out he stays put on the last frame (and the drawing stops).
+// Returns a cleanup function.
+
+function scene(host, { segs, s = 0.8, floor = 2, at = 0.5, dir = 1, hold = false, taps = true, tapEl = host, reactions, onEnd }) {
+  let canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
+  canvas.setAttribute("aria-hidden", "true");
+  canvas.className = "mascot-fill";
+  host.appendChild(canvas);
+  const ink = getComputedStyle(host).color || "#111", paper = opaqueBg(host);
+  const st = { dt: 0, clock: 0, W2: 0 };
+  let si = 0, segT = 0, fig = null, react = null, box = null, raf = 0, last = 0, done = false, still = false;
+  const R = reactions || REACTIONS.map((x) => (t) => ({ p: x.p(t), mark: x.mark }));
+
+  function size() {
+    const W = host.clientWidth, H = host.clientHeight, dpr = devicePixelRatio || 1;
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
+    st.W2 = W / 2 / s;
+    return { W, H, dpr };
+  }
+  function step(dt) {
+    st.clock += dt;
+    if (react) {
+      react.t += dt;
+      const k = clamp(Math.min(react.t / 0.12, (REACT_FOR - react.t) / 0.15));
+      const r = R[react.i % R.length](react.t, react.from.p);
+      fig = { ...react.from, p: mix(react.from.p, r.p, k), eyes: k > 0.5 || react.from.eyes, mark: k > 0.5 ? r.mark : null };
+      fig.r = rig(fig.p);
+      if (react.t >= REACT_FOR) { react = null; fig = { ...fig, ...lastFig }; if (si >= segs.length) still = true; }
+      return;
+    }
+    const seg = segs[si];
+    if (!seg) return;
+    segT += dt;
+    st.dt = dt;
+    if (segT >= seg.dur) {
+      segT -= seg.dur; si++;
+      if (si >= segs.length) {
+        if (!hold) { end(); return; }
+        segT = seg.dur; si = segs.length; fig = lastFig; still = true; return;
+      }
+    }
+    fig = segs[si].f(segT, st);
+    fig.r = rig(fig.p);
+    lastFig = fig;
+  }
+  let lastFig = null;
+  function draw() {
+    const { W, H, dpr } = size();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.strokeStyle = ctx.fillStyle = ink;
+    ctx.paper = paper;
+    ctx.lineCap = ctx.lineJoin = "round";
+    const ox = typeof at === "function" ? at(W) : W * at;
+    ctx.setTransform(dpr * s * dir, 0, 0, dpr * s, dpr * ox, dpr * (H - floor));
+    const seg = segs[Math.min(si, segs.length - 1)];
+    const t = si >= segs.length ? seg.dur : segT;
+    ctx.globalAlpha = clamp(st.clock / 0.3);
+    seg.draw?.(ctx, t, fig);
+    if (!fig || fig.hidden) { box = null; ctx.globalAlpha = 1; return; }
+    ctx.save();
+    ctx.translate(fig.x || 0, fig.y || 0);
+    if (fig.rot) { const pv = fig.piv || [0, HIP]; ctx.translate(...pv); ctx.rotate(fig.rot); ctx.translate(-pv[0], -pv[1]); }
+    fig.under?.(ctx, fig.r, t);
+    drawRig(ctx, fig.r, fig.eyes);
+    fig.over?.(ctx, fig.r, t);
+    if (fig.mark) {
+      const h = fig.r.head;
+      ctx.save(); ctx.translate(h[0] + 7, h[1] - 9); ctx.scale(dir, 1);
+      ctx.font = "700 11px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.fillText(fig.mark, 0, 0);
+      ctx.restore();
+    }
+    const m = ctx.getTransform();
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const q of Object.values(fig.r)) {
+      const X = (m.a * q[0] + m.c * q[1] + m.e) / dpr, Y = (m.b * q[0] + m.d * q[1] + m.f) / dpr;
+      x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y);
+    }
+    box = [x0 - 10, y0 - 12, x1 + 10, y1 + 6];
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+  function frame(now) {
+    const dt = clamp((now - last) / 1000 || 0.016, 0, 0.05);
+    last = now;
+    step(dt);
+    if (done) return;
+    draw();
+    if (still && !react) { raf = 0; return; }
+    raf = requestAnimationFrame(frame);
+  }
+  function wake() { if (!raf && !done) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+
+  const over = (e) => {
+    if (!box || done) return false;
+    const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    return x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3];
+  };
+  function tap(e) {
+    if (!over(e)) return;
+    e.preventDefault(); e.stopPropagation();
+    const from = react ? react.from : { ...fig };
+    const i = react ? react.i + 1 : (tap.n = (tap.n ?? -1) + 1);
+    react = { i, t: 0, from };
+    wake();
+  }
+  function hover(e) { tapEl.style.cursor = over(e) ? "pointer" : ""; }
+  if (taps) { tapEl.addEventListener("click", tap, true); tapEl.addEventListener("pointermove", hover); }
+
+  // A spot that was hidden (a day not shown on a phone, say) starts over when it comes into view.
+  let shown = host.clientWidth > 0;
+  const ro = new ResizeObserver(() => {
+    const now = host.clientWidth > 0;
+    if (now && !shown) { si = 0; segT = 0; st.clock = 0; still = false; react = null; wake(); }
+    else if (now && !raf && !done) draw();
+    shown = now;
+  });
+  ro.observe(host);
+
+  function end() {
+    done = true;
+    ro.disconnect();
+    cancelAnimationFrame(raf);
+    canvas?.remove(); canvas = null;
+    if (taps) { tapEl.removeEventListener("click", tap, true); tapEl.removeEventListener("pointermove", hover); tapEl.style.cursor = ""; }
+    onEnd?.();
+  }
+  wake();
+  return () => { if (!done) { onEnd = null; end(); } };
+}
+
+// Fades in where he stands.
+const appear = (p, dur = 0.35) => ({ dur, f: () => ({ p, eyes: true }) });
+const hold = (p, extra = {}) => ({ dur: 0.5, f: () => ({ p, eyes: true, ...extra }) });
+
+// On the coach tile: pops up, blows a whistle, points at today's note, thumbs up, then waits with his clipboard.
+export function coachCameo(host, tile) {
+  const ready = P(FRONT, { hL: [-5, -36], hR: [7, -27], ep: [[-1, 0.9], [1, 0.3]] });
+  const whistle = P(FRONT, { hR: [1.5, -51.5], ep: [[-1, 0.3], [1, 0.9]] });
+  const point = P(FRONT, { hL: [-24, -47], ep: [[-1, -0.3], [1, 0.3]], head: [-1.3, 0] });
+  const thumbs = P(FRONT, { hR: [9, -47], ep: [[-1, 0.3], [1, 0.9]] });
+  const segs = [
+    { dur: 0.6, f(t) { const u = t / 0.6; return { p: mix(P(FRONT, { hL: [-16, -60], hR: [16, -60] }), FRONT, clamp(u * 1.4 - 0.4)), y: 75 * (1 - ease(u)) - 9 * Math.sin(Math.PI * u), eyes: true }; } },
+    { dur: 1.4, f: (t) => ({ p: seq(t, [[0, FRONT], [0.25, whistle], [1.1, whistle], [1.4, FRONT]]), eyes: true, over: (ctx, r) => t > 0.2 && t < 1.15 && drawWhistle(ctx, r.handR, r.head, t - 0.2) }) },
+    { dur: 1.7, f: (t) => ({ p: seq(t, [[0, FRONT], [0.3, point], [0.55, shift(point, -1.5)], [0.75, point], [0.95, shift(point, -1.5)], [1.15, point], [1.4, point], [1.7, FRONT]]), eyes: true }) },
+    { dur: 1.4, f: (t) => ({ p: seq(t, [[0, FRONT], [0.25, thumbs], [1.1, thumbs], [1.4, FRONT]]), eyes: true, over: (ctx, r) => t > 0.2 && t < 1.15 && drawThumb(ctx, r.handR) }) },
+    { dur: 0.6, f: (t) => ({ p: mix(FRONT, ready, ease(t / 0.6)), eyes: true, over: (ctx, r) => drawClipboard(ctx, r.handL, clamp(t / 0.4)) }) },
+  ];
+  const clip = (ctx, r) => drawClipboard(ctx, r.handL);
+  return scene(host, {
+    segs: [...segs, { dur: 0.1, f: () => ({ p: ready, eyes: true, over: clip }) }],
+    s: Math.min(0.9, (host.clientHeight - 10) / 74), floor: 8, hold: true, tapEl: tile,
+    reactions: REACTIONS.map((x) => (t) => ({ p: x.p(t), mark: x.mark })),
+  });
+}
+
+// Empty lists: a shrug when nothing matches, a stretch while there's nothing yet, calm when nothing changed.
+export function emptyCameo(host, kind) {
+  let segs;
+  if (kind === "shrug") {
+    const sh = REACTIONS[0].p();
+    segs = [appear(FRONT), { dur: 2.6, f: (t) => ({ p: seq(t, [[0, FRONT], [0.3, sh], [1.0, sh], [1.3, FRONT], [1.6, sh], [2.3, sh], [2.6, FRONT]]), eyes: true, mark: (t > 0.3 && t < 1.05) || (t > 1.6 && t < 2.35) ? "?" : null }) }, hold(FRONT)];
+  } else if (kind === "calm") {
+    const m = MOVES.meditate;
+    segs = [appear(FRONT), { dur: 2.2, draw: (ctx) => drawMat(ctx), f: (t) => m.f(t) }, { dur: 0.1, draw: (ctx) => drawMat(ctx), f: () => m.f(2.2) }];
+  } else {
+    const a = pick(["sideBend", "fold"]), b = a === "fold" ? "sideBend" : "plie";
+    segs = [appear(FRONT), { dur: MOVES[a].dur, f: (t) => MOVES[a].f(t) }, { dur: 0.3, f: () => ({ p: FRONT }) }, { dur: MOVES[b].dur, f: (t) => MOVES[b].f(t) }, hold(FRONT)];
+  }
+  return scene(host, { segs, s: 0.75, floor: 4, hold: true });
+}
+
+// A day with no classes at all (the Monon Center is closed): he naps in a hammock. Santa hat in December.
+export function hammock(host, { santa = false } = {}) {
+  const lying = { v: "s", hip: [11, -13.5], lean: -1.36, fL: [35, -20], fR: [33, -23.5], hL: [-14, -26.5], hR: [-11, -25.5], kp: [[0, -1], [0, -1]], ep: [[0, -1], [0.3, -1]] };
+  const posts = (ctx) => { ctx.lineWidth = 2.2; line(ctx, [-39, 0], [-39, -27]); line(ctx, [39, 0], [39, -27]); };
+  const net = (ctx) => { ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(-39, -25); ctx.quadraticCurveTo(0, 3, 39, -25); ctx.stroke(); };
+  const swayAt = (t) => 0.05 * Math.sin(t * 1.7) * Math.exp(-t / 9);
+  const z = (ctx, r, t) => {
+    if (santa) drawSanta(ctx, r);
+    ctx.save(); ctx.font = "700 8px system-ui, sans-serif"; ctx.textAlign = "center";
+    for (let i = 0; i < 3; i++) {
+      const a = ((t + i * 0.8) % 2.4) / 2.4;
+      if (t > 14) break;
+      ctx.globalAlpha = Math.sin(Math.PI * a) * 0.9;
+      ctx.save(); ctx.translate(r.head[0] + 4 + a * 7, r.head[1] - 6 - a * 13); ctx.scale(-1, 1); ctx.fillText("z", 0, 0); ctx.restore();
+    }
+    ctx.restore();
+  };
+  const sway = { dur: 15, draw(ctx) { posts(ctx); }, f(t) { return { p: lying, rot: swayAt(t), piv: [0, -25], under: net, over: (c, r) => z(c, r, t) }; } };
+  const rest = { dur: 0.1, draw(ctx) { posts(ctx); }, f: () => ({ p: lying, piv: [0, -25], under: net, over: (c, r) => santa && drawSanta(c, r) }) };
+  // Tapped: he props himself up and waves from the hammock.
+  const waveUp = (t) => ({ p: P(lying, { lean: -1.05, hR: [-4 + 3 * Math.sin(t * 13), -45], ep: [[0, -1], [1, 0]] }), mark: null });
+  return scene(host, { segs: [sway, rest], s: 0.78, floor: 6, dir: -1, hold: true, reactions: [waveUp] });
+}
+
+// While syncing: he jogs along the bottom of the header, across and off the other side.
+export function syncRun(host, onEnd) {
+  const SPEED = 230, STR = 15;
+  const W2 = () => host.clientWidth / 2 / 0.55;
+  const run = { dur: (2 * W2() + 80) / SPEED, f: (t) => { const x = -W2() - 40 + SPEED * t; return { p: runP(x / STR), x }; } };
+  return scene(host, { segs: [run], s: 0.55, floor: 1, dir: -1, taps: false, onEnd });
 }
