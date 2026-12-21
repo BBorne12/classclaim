@@ -101,6 +101,7 @@ export async function createBackend(cfg) {
 
     link: () => call("link"),
     setMononLogin: (username) => call("set_login", { username }),
+    sendFeedback: (msg) => call("feedback", msg),
     syncNow: () => call("sync"),
     setDailyEmail: (id, value) => q(sb.from("profiles").update({ daily_email: value }).eq("id", id)),
     setMorningEmail: (id, value) => q(sb.from("profiles").update({ morning_email: value }).eq("id", id)),
@@ -363,6 +364,7 @@ function createDemoBackend() {
         invitees: [{ name: "Riley", joined: new Date(Date.now() - 20 * 86400e3).toISOString() }] });
     },
     async link() { return { full_name: data.profile.full_name, mine: [] }; },
+    async sendFeedback() { await new Promise((r) => setTimeout(r, 500)); return { sent: true, demo: true }; },
     async setMononLogin(username) {
       await new Promise((r) => setTimeout(r, 500));
       data.profile.supersaas_login = (username || "").trim() || null;

@@ -1,6 +1,6 @@
 // ClassClaim API — one Supabase Edge Function that does everything server-side:
 //   cron jobs:   sync (refresh class list), run (book classes as their window opens)
-//   public:      join (redeem an invite link)
+//   public:      join (redeem an invite link), feedback
 //   signed-in:   link, refresh, request, cancel, push_subscribe/unsubscribe
 //   admin:       invite
 //
@@ -1792,6 +1792,68 @@ async function notifyAdminsOfRequest(fullName: string | null, email: string, log
   }));
 }
 
+// ---------------------------------------------------------------------------
+// Feedback and questions: from the account menu (signed in) or the welcome screen (anyone).
+// Saved, then emailed to FEEDBACK_TO (comma-separated) or every admin, with Reply-To set to the sender.
+
+const FEEDBACK_TO = (Deno.env.get("FEEDBACK_TO") ?? "").split(",").map((s) => s.trim()).filter(isEmail);
+
+async function optionalUser(req: Request) {
+  const jwt = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!jwt) return null;
+  try {
+    const { data } = await db.auth.getUser(jwt);
+    if (!data.user) return null;
+    const { data: profile } = await db.from("profiles").select("id,email,full_name").eq("id", data.user.id).maybeSingle();
+    return profile as { id: string; email: string; full_name: string | null } | null;
+  } catch { return null; }
+}
+
+async function feedback(req: Request, body: Record<string, unknown>) {
+  if (typeof body.website === "string" && body.website) return { sent: true }; // a form-filling bot
+  const kind = body.kind === "question" ? "question" : "feedback";
+  const message = typeof body.message === "string" ? body.message.trim() : "";
+  if (message.length < 2) throw new HttpError(400, "Please write a message first.");
+  if (message.length > 4000) throw new HttpError(400, "That message is too long. Please keep it under 4,000 characters.");
+  const me = await optionalUser(req);
+  const email = me?.email ?? (isEmail(body.email) ? body.email.trim().toLowerCase() : null);
+  if (!email) throw new HttpError(400, "Please enter your email so we can reply.");
+  const name = me?.full_name ?? (typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 100) : null);
+  const page = typeof body.page === "string" ? body.page.slice(0, 200) : null;
+
+  const hourAgo = new Date(Date.now() - 3600e3).toISOString();
+  const [{ count: mine }, { count: all }] = await Promise.all([
+    db.from("feedback").select("id", { count: "exact", head: true }).eq("email", email).gte("created_at", hourAgo),
+    db.from("feedback").select("id", { count: "exact", head: true }).gte("created_at", hourAgo),
+  ]);
+  if ((mine ?? 0) >= 5 || (all ?? 0) >= 40) throw new HttpError(429, "Lots of messages just now. Please try again in a little while.");
+
+  const { error } = await db.from("feedback").insert({ kind, user_id: me?.id ?? null, email, name, message, page });
+  if (error) throw new HttpError(500, error.message);
+
+  let to = FEEDBACK_TO;
+  if (!to.length) {
+    const { data: admins } = await db.from("profiles").select("email").eq("is_admin", true);
+    to = (admins ?? []).map((a: { email: string }) => a.email);
+  }
+  if (!to.length || !RESEND_API_KEY || !EMAIL_FROM) return { sent: true };
+  const who = name ? `${name} (${email})` : email;
+  const label = kind === "question" ? "Question" : "Feedback";
+  const subject = `ClassClaim ${label.toLowerCase()} from ${name || email}`;
+  const html = `<div style="font-family:system-ui,sans-serif;font-size:15px;color:#1c1f24;max-width:560px">
+    <p style="color:#4a4f59;font-size:13px;margin:0 0 10px">${label} from <b>${esc(who)}</b>${me ? " · member" : " · not signed in"}${page ? ` · ${esc(page)}` : ""}</p>
+    <div style="white-space:pre-wrap;border-left:3px solid #6b7cff;padding:4px 0 4px 12px">${esc(message)}</div>
+    <p style="color:#4a4f59;font-size:13px;margin-top:16px">Reply to this email to answer them directly.</p></div>`;
+  const text = `${label} from ${who}${me ? " (member)" : " (not signed in)"}${page ? `, ${page}` : ""}:\n\n${message}\n\nReply to this email to answer them directly.`;
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: `Bearer ${RESEND_API_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify({ from: EMAIL_FROM, to, reply_to: email, subject, html, text }),
+  });
+  if (!res.ok) console.error("feedback email failed", await res.text());
+  return { sent: true };
+}
+
 async function decide(me: Profile & { is_admin: boolean }, id: unknown, approve: boolean, redirectTo: unknown) {
   if (!me.is_admin) throw new HttpError(403, "Only the admin can approve requests.");
   const { data: request } = await db.from("access_requests").select("*").eq("id", String(id)).maybeSingle();
@@ -1835,6 +1897,7 @@ Deno.serve(async (req) => {
     if (action === "email_peek") return json(await emailPeek(body.token));
     if (action === "email_apply") return json(await emailApply(body.token));
     if (action === "push_key") return json({ key: (await getVapid()).publicKey });
+    if (action === "feedback") return json(await feedback(req, body));
 
     const me = await currentUser(req);
     switch (action) {

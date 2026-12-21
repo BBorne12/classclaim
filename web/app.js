@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261221d";
-import { computeBadges } from "./badges.js?v=20261221d";
+import { createBackend } from "./backend.js?v=20261221e";
+import { computeBadges } from "./badges.js?v=20261221e";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -121,6 +121,7 @@ const ICONS = {
   sparkle: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z",
   tool: "M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z",
   userPlus: "M10 12a4 4 0 100-8 4 4 0 000 8zM2 21a8 8 0 0116 0M19 8v6M16 11h6",
+  chat: "M4 5h16v11H9l-5 4V5zM8 9.5h8M8 12.5h5",
   heart: "M12 20.5s-7.5-4.6-9.3-9.4C1.4 7.6 3.6 4 7.2 4c2 0 3.6 1.1 4.8 2.8C13.2 5.1 14.8 4 16.8 4c3.6 0 5.8 3.6 4.5 7.1-1.8 4.8-9.3 9.4-9.3 9.4z",
 };
 
@@ -299,6 +300,51 @@ function SupportDialog({ onClose }) {
       <p>Thank you!</p>
       <a class="btn btn-venmo btn-block" href=${venmo} target="_blank" rel="noopener">Send with Venmo</a>
       <p class="fine center">Opens Venmo to @${user}.</p>
+    </div>`;
+}
+
+// Feedback (account menu, signed in) or a question (welcome screen, anyone). Goes to the admins by email.
+function FeedbackDialog({ backend, kind = "feedback", signedIn, onClose }) {
+  useModal(onClose);
+  const q = kind === "question";
+  const [f, setF] = useState({ message: "", email: "", name: "", website: "" });
+  const [state, setState] = useState({});
+  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const send = async (e) => {
+    e.preventDefault();
+    setState({ busy: true });
+    try {
+      const r = await backend.sendFeedback({ kind, message: f.message.trim(), email: signedIn ? undefined : f.email.trim(), name: signedIn ? undefined : f.name.trim(), website: f.website, page: location.hash || "#/" });
+      setState({ done: true, demo: r?.demo });
+    } catch (err) { setState({ error: err.message }); }
+  };
+  return html`
+    <div class="scrim" onClick=${onClose}></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
+      <button class="icon-btn dialog-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
+      ${state.done ? html`
+        <div class="auth-icon good"><${Icon} name="check" size=${26} /></div>
+        <h2 id="feedback-title">${q ? "Question sent" : "Thanks for the feedback!"}</h2>
+        <p>${state.demo ? "This is the demo, so nothing was actually sent." : q ? "We'll reply by email, usually within a day or two." : "It goes straight to the person who runs ClassClaim. If it needs a reply, you'll hear back by email."}</p>
+        <button class="btn btn-primary btn-block" onClick=${onClose}>Done</button>`
+      : html`
+        <h2 id="feedback-title">${q ? "Ask a question" : "Send feedback"}</h2>
+        <p>${q ? "Wondering how ClassClaim works, or whether it's right for you? Ask away and we'll reply by email."
+          : "Ideas, something confusing, a class that didn't book the way you expected: it all helps make ClassClaim better."}</p>
+        <form class="form" onSubmit=${send}>
+          ${!signedIn && html`
+            <label>Your email
+              <input type="email" required autocomplete="email" placeholder="you@example.com" value=${f.email} onInput=${set("email")} /></label>
+            <label><span>Your name <span class="optional">(optional)</span></span>
+              <input type="text" autocomplete="name" value=${f.name} onInput=${set("name")} /></label>`}
+          <label>${q ? "Your question" : "Your feedback"}
+            <textarea required rows="5" maxlength="4000" value=${f.message} onInput=${set("message")}
+              placeholder=${q ? "What would you like to know?" : "What's working, what isn't, what you'd like to see…"}></textarea></label>
+          <input class="hp" type="text" tabindex="-1" autocomplete="off" aria-hidden="true" value=${f.website} onInput=${set("website")} name="website" />
+          ${state.error && html`<div class="form-error">${state.error}</div>`}
+          <button class="btn btn-primary btn-block" disabled=${state.busy || f.message.trim().length < 2}>${state.busy ? "Sending…" : q ? "Send question" : "Send feedback"}</button>
+        </form>
+        <p class="fine center">${signedIn ? "Replies come to your ClassClaim email." : "We only use your email to reply."}</p>`}
     </div>`;
 }
 
@@ -619,7 +665,7 @@ function weeklyNote(c, lim, now) {
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261221d";
+const MASCOT_JS = "./mascot.js?v=20261221e";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -1016,7 +1062,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261221d").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261221e").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -2225,6 +2271,7 @@ function AuthScreen({ backend }) {
   const [useName, setUseName] = useState(false);
   const [state, setState] = useState({ step: "form" });
   const demoUrl = location.pathname + "?demo";
+  const [ask, setAsk] = useState(false);
   const submit = async (e) => {
     e.preventDefault();
     setState({ step: "busy" });
@@ -2305,7 +2352,7 @@ function AuthScreen({ backend }) {
           ${guideChoice("#/about/admins", "chart", "For Monon Center administrators", "Fair-use guardrails, admin tools and class insights")}
         </div>
       </div>
-      <div class="auth-links"><a href=${demoUrl}><${Icon} name="bolt" size=${15} />Try the demo</a><a href="#/about"><${Icon} name="info" size=${15} />Privacy</a></div>`;
+      <div class="auth-links"><a href=${demoUrl}><${Icon} name="bolt" size=${15} />Try the demo</a><a href="#/about"><${Icon} name="info" size=${15} />Privacy</a><button type="button" class="linkish auth-link" onClick=${() => setAsk(true)}><${Icon} name="chat" size=${15} />Questions?</button></div>`;
   }
   return html`
     <div class="auth">
@@ -2314,6 +2361,7 @@ function AuthScreen({ backend }) {
         ${body}
         <p class="fine auth-foot">${DISCLAIMER}</p>
       </div>
+      ${ask && html`<${FeedbackDialog} backend=${backend} kind="question" signedIn=${false} onClose=${() => setAsk(false)} />`}
     </div>`;
 }
 
@@ -2371,6 +2419,7 @@ function App({ backend }) {
     };
   }, [menu]);
   const [support, setSupport] = useState(false);
+  const [feedback, setFeedback] = useState(false);
   const [about, setAbout] = useState(false);
   const [loginDlg, setLoginDlg] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
@@ -2575,6 +2624,7 @@ function App({ backend }) {
           <a class="menu-item" href="#/badges" onClick=${() => setMenu(false)}><span class="menu-emoji">🏅</span>Badges<span class="menu-hint">${data.badges.earnedCount} earned</span></a>
           <button class="menu-item" onClick=${() => { setMenu(false); setLoginDlg(true); }}><${Icon} name="user" />Monon schedule login<span class="menu-hint">${data.profile.supersaas_login || "Email"}</span></button>
           <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
+          <button class="menu-item" onClick=${() => { setMenu(false); setFeedback(true); }}><${Icon} name="chat" />Send feedback</button>
           <button class="menu-item" onClick=${() => { setMenu(false); setAbout(true); }}><${Icon} name="info" />About</button>
           ${CFG.venmoUser && data.settings?.show_support && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
           <button class="menu-item" onClick=${() => backend.signOut()}><${Icon} name="close" />${backend.mode === "demo" ? "Reset demo" : "Sign out"}</button>
@@ -2600,6 +2650,7 @@ function App({ backend }) {
     ${openSlot && html`<${ClassPanel} c=${data.classBySlot.get(openSlot)} data=${data} now=${now} busy=${busy}
         actions=${actions} onClose=${() => setOpenSlot(null)} />`}
     ${support && html`<${SupportDialog} onClose=${() => setSupport(false)} />`}
+    ${feedback && html`<${FeedbackDialog} backend=${backend} signedIn=${true} onClose=${() => setFeedback(false)} />`}
     ${about && html`<${AboutDialog} onClose=${() => setAbout(false)} />`}
     ${loginDlg && html`<${MononLoginDialog} profile=${data.profile} backend=${backend} toast=${toast} onClose=${() => setLoginDlg(false)}
       onDone=${() => { setLoginDlg(false); setLinking(null); reload(); }} />`}
