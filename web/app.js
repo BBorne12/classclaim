@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261220t";
-import { computeBadges } from "./badges.js?v=20261220t";
+import { createBackend } from "./backend.js?v=20261220u";
+import { computeBadges } from "./badges.js?v=20261220u";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -635,7 +635,7 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
   useEffect(() => {
     if (!c || !stage.current || !mascotTurn()) return;
     let off = null, gone = false;
-    const wait = setTimeout(() => import("./mascot.js?v=20261220t")
+    const wait = setTimeout(() => import("./mascot.js?v=20261220u")
       .then((m) => { if (!gone && stage.current) off = m.cameo(stage.current, new URLSearchParams(location.search).get("mascot") || m.mascotKind(c.name, c.format)); })
       .catch(() => {}), 650);
     return () => { gone = true; clearTimeout(wait); off?.(); };
@@ -932,7 +932,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261220t").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261220u").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;

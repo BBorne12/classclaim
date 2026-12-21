@@ -115,8 +115,8 @@ function runP(ph, amt = 1) {
     return [12 * Math.sin(q) * amt, -10 * up * up * (1 - 0.35 * Math.sin(q)) * amt];
   };
   const arm = (q) => [3 - 9 * Math.sin(q) * amt, lerp(-25.5, -31 + 2.5 * Math.cos(q), amt)];
-  const s = Math.sin(ph), bob = 2.2 * s * s * amt;
-  return { v: "s", hip: [2 * amt, HIP + 3 * amt - bob], lean: 0.04 + 0.14 * amt, fL: leg(ph), fR: leg(ph + Math.PI), hL: arm(ph), hR: arm(ph + Math.PI), ep: [[-1, 0.8], [-1, 0.8]] };
+  const s = Math.sin(ph), bob = 3.4 * s * s * amt;
+  return { v: "s", hip: [2 * amt, HIP + 3.6 * amt - bob], lean: 0.04 + 0.14 * amt, fL: leg(ph), fR: leg(ph + Math.PI), hL: arm(ph), hR: arm(ph + Math.PI), ep: [[-1, 0.8], [-1, 0.8]] };
 }
 
 // Knees up, in place. size 1 = high knees, smaller for marching.
