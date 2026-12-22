@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261222c";
-import { computeBadges } from "./badges.js?v=20261222c";
+import { createBackend } from "./backend.js?v=20261222d";
+import { computeBadges } from "./badges.js?v=20261222d";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -701,7 +701,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261222c";
+const MASCOT_JS = "./mascot.js?v=20261222d";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -985,15 +985,16 @@ const COACH_GOALS = ["Strength", "Cardio", "Yoga and stretch", "Water", "Low imp
 function CoachLine({ data, onOpen, actions, busy }) {
   const n = data.coach?.notes?.[0];
   const [open, setOpen] = useState(false);
-  // Now and then he's on the tile too: whistle, a point at today's note, thumbs up, clipboard.
-  const tile = useRef(null), spot = useRef(null);
+  // Now and then he peeks over the top of the tile and waves.
+  const stage = useRef(null);
   const [guy] = useState(() => mascotTurn("coach", 0.25, 6));
-  useMascot(spot, guy && !!n?.line, (m, el) => m.coachCameo(el, tile.current), 450);
+  useMascot(stage, guy && !!n?.line, (m, el) => m.cameo(el, "peek"), 450);
   if (data.settings?.coach_enabled === false || !n?.line) return null;
   const hasPick = n.suggestion && n.suggestion_slot != null && data.classes.some((c) => c.slot_id === n.suggestion_slot);
   const extra = [n.heads_up && "heads-up", hasPick && "idea"].filter(Boolean);
   return html`
-    <button class="coach-tile ${guy ? "has-mascot" : ""}" ref=${tile} onClick=${() => setOpen(true)} aria-haspopup="dialog" aria-label=${"Your ClassClaim Coach: " + n.line.replace(/[.!?]?$/, ".") + " Open for more."}>
+    <div class="coach-wrap"><div class="mascot-stage" ref=${stage} aria-hidden="true"></div>
+    <button class="coach-tile" onClick=${() => setOpen(true)} aria-haspopup="dialog" aria-label=${"Your ClassClaim Coach: " + n.line.replace(/[.!?]?$/, ".") + " Open for more."}>
       <span class="coach-badge" aria-hidden="true"><${Icon} name="sparkle" size=${18} /></span>
       <span class="coach-tile-body">
         <span class="coach-title">Your ClassClaim Coach</span>
@@ -1005,8 +1006,7 @@ function CoachLine({ data, onOpen, actions, busy }) {
           <span class="coach-open">Read more<${Icon} name="chevR" size=${15} /></span>
         </span>
       </span>
-      ${guy && html`<span class="coach-mascot" ref=${spot} aria-hidden="true"></span>`}
-    </button>
+    </button></div>
     ${open && html`<${CoachDialog} data=${data} n=${n} onOpen=${onOpen} actions=${actions} busy=${busy} onClose=${() => setOpen(false)} />`}`;
 }
 
@@ -1109,7 +1109,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261222c").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261222d").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;

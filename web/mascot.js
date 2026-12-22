@@ -106,29 +106,46 @@ function drawRig(ctx, r, eyes) {
 // ---------------------------------------------------------------------------
 // Poses and props
 
-// Arms for running: each swings from the shoulder with the elbow held bent at about a right angle, so
-// the hand comes up toward the chin in front and the elbow drives back behind, opposite to the legs.
-// q is the phase of the leg on the same side; size 0 → hanging at his sides.
-function armSwing(hip, lean, q, size = 1) {
+// Arms for running: each swings from the shoulder with the elbow held bent, so the fist comes up toward
+// the chin in front and the elbow drives back high behind. fwd: 1 all the way forward, -1 all the way
+// back; size 0 → hanging at his sides.
+function armSwing(hip, lean, fwd, size = 1) {
   const neck = [hip[0] + Math.sin(lean) * B.torso, hip[1] - Math.cos(lean) * B.torso];
-  const fwd = -Math.sin(q), a = (-0.2 + 0.66 * fwd) * size, b = a + lerp(0.15, 2.1 + 0.06 * fwd, clamp(size * 1.8));
+  const a = (-0.28 + 0.9 * fwd) * size, b = a + lerp(0.15, 1.95 - 0.2 * fwd * fwd + 0.12 * fwd, clamp(size * 1.8));
   const elbow = [neck[0] + B.upper * Math.sin(a), neck[1] + B.upper * Math.cos(a)];
   const hand = [elbow[0] + B.fore * Math.sin(b), elbow[1] + B.fore * Math.cos(b)];
   return { hand, bend: [elbow[0] - (neck[0] + hand[0]) / 2, elbow[1] - (neck[1] + hand[1]) / 2] };
 }
 
-// One running frame; the phase moves one stride per 2π. amt 0 → standing still.
-// A jog: long strides, the foot lifts through the swing (heel flicking up behind first), and the hip
-// rises and falls smoothly once per step, highest when the legs are spread.
+// A smooth curve through [[at, value], ...].
+function curve(keys, t) {
+  const n = keys.length;
+  let i = 0;
+  while (i < n - 2 && t > keys[i + 1][0]) i++;
+  const slope = (k) => { const a = keys[Math.max(0, k - 1)], b = keys[Math.min(n - 1, k + 1)]; return (b[1] - a[1]) / (b[0] - a[0]); };
+  const [t0, a] = keys[i], [t1, b] = keys[i + 1], h = t1 - t0, u = clamp((t - t0) / h), u2 = u * u, u3 = u2 * u;
+  return a * (2 * u3 - 3 * u2 + 1) + slope(i) * h * (u3 - 2 * u2 + u) + b * (3 * u2 - 2 * u3) + slope(i + 1) * h * (u3 - u2);
+}
+
+// One running frame; the phase moves one stride (two steps) per 2π. amt 0 → standing still.
+// A long, springy run. Each leg lands reaching out in front, stays planted while he passes over it, kicks
+// out flat behind, then folds through and reaches again; both feet are off the floor between steps.
+// Legs run on a 12-beat stride: planted for beats 0 to DOWN, in the air for the rest.
+const DOWN = 4.4, LAND = 12, PUSH = -13;
+const STRIDE = ((LAND - PUSH) * 12) / DOWN / TAU; // distance per radian, so the planted foot doesn't slide
+const THIGH = [[4.4, -25], [5.2, -52], [6, -48], [7, -17], [8, 10], [9, 34], [10, 51], [11, 56], [12, 37]]; // degrees, + is forward
+const KNEE = [[4.4, 10], [5.2, 36], [6, 60], [7, 86], [8, 102], [9, 92], [10, 58], [11, 22], [12, 18]];
+const HIPS = [[0, 22.7], [2.2, 23.2], [4.4, 22.4], [5.2, 24.6], [6, 22.7]]; // height over one step
 function runP(ph, amt = 1) {
+  const beat = (((ph / TAU) * 12) % 12 + 12) % 12, hipY = curve(HIPS, beat % 6);
   const leg = (q) => {
-    const up = Math.max(0, (Math.cos(q) + 0.2) / 1.2);
-    return [12 * Math.sin(q) * amt, -10 * up * up * (1 - 0.35 * Math.sin(q)) * amt];
+    if (q <= DOWN) return [lerp(LAND, PUSH, q / DOWN) * amt, 0];
+    const a = (curve(THIGH, q) * Math.PI) / 180, b = a - (curve(KNEE, q) * Math.PI) / 180;
+    return [(B.thigh * Math.sin(a) + B.shin * Math.sin(b)) * amt, Math.min(0, B.thigh * Math.cos(a) + B.shin * Math.cos(b) - hipY) * amt];
   };
-  const s = Math.sin(ph), bob = 3.4 * s * s * amt;
-  const hip = [2 * amt, HIP + 3.6 * amt - bob], lean = 0.04 + 0.14 * amt;
-  const L = armSwing(hip, lean, ph, amt), R = armSwing(hip, lean, ph + Math.PI, amt);
-  return { v: "s", hip, lean, fL: leg(ph), fR: leg(ph + Math.PI), hL: L.hand, hR: R.hand, ep: [L.bend, R.bend] };
+  const hip = [0, -lerp(-HIP, hipY, amt)], lean = 0.04 + 0.17 * amt, fwd = -Math.cos(ph + 0.2);
+  const L = armSwing(hip, lean, fwd, amt), R = armSwing(hip, lean, -fwd, amt);
+  return { v: "s", hip, lean, fL: leg(beat), fR: leg((beat + 6) % 12), hL: L.hand, hR: R.hand, ep: [L.bend, R.bend] };
 }
 
 // Knees up, in place. size 1 = high knees, smaller for marching.
@@ -137,7 +154,7 @@ function kneesP(t, per, size = 1) {
   const leg = (q) => { const up = Math.max(0, Math.sin(q)) * size; return [2 + 6 * up, -15 * up]; };
   const bounce = 1.2 * Math.abs(Math.sin(ph)) * size;
   const hip = [1, HIP + 0.5 - bounce * 0.4], lean = 0.08;
-  const L = armSwing(hip, lean, ph, size), R = armSwing(hip, lean, ph + Math.PI, size);
+  const L = armSwing(hip, lean, -Math.sin(ph), size), R = armSwing(hip, lean, Math.sin(ph), size);
   return { v: "s", hip, lean, fL: leg(ph), fR: leg(ph + Math.PI), hL: L.hand, hR: R.hand, ep: [L.bend, R.bend] };
 }
 
@@ -470,30 +487,6 @@ function drawMedal(ctx, h) {
   ctx.beginPath(); ctx.arc(h[0], h[1] + 11, 5, 0, TAU); ctx.stroke();
   ctx.beginPath(); ctx.arc(h[0], h[1] + 11, 1.9, 0, TAU); ctx.fill();
 }
-function drawThumb(ctx, h) {
-  ctx.lineWidth = 2.2;
-  ctx.beginPath(); ctx.arc(h[0], h[1], 1.6, 0, TAU); ctx.fill();
-  line(ctx, [h[0] - 0.4, h[1] - 1], [h[0] - 0.6, h[1] - 4.6]);
-}
-function drawClipboard(ctx, h, a = 1) {
-  ctx.save(); ctx.globalAlpha *= a;
-  const x = h[0] - 4.5, y = h[1] - 7;
-  ctx.fillStyle = ctx.paper; ctx.fillRect(x, y, 9, 11.5); ctx.fillStyle = ctx.strokeStyle;
-  ctx.lineWidth = 1.5; ctx.strokeRect(x, y, 9, 11.5);
-  ctx.lineWidth = 2.2; line(ctx, [x + 3, y], [x + 6, y]);
-  ctx.lineWidth = 1; line(ctx, [x + 2, y + 4], [x + 7, y + 4]); line(ctx, [x + 2, y + 6.5], [x + 7, y + 6.5]); line(ctx, [x + 2, y + 9], [x + 5.5, y + 9]);
-  ctx.restore();
-}
-function drawWhistle(ctx, h, head, t) {
-  ctx.beginPath(); ctx.arc(h[0] + 1.6, h[1] - 0.4, 1.7, 0, TAU); ctx.fill();
-  if (t < 0.25) return;
-  ctx.lineWidth = 1.2;
-  const k = 0.6 + 0.4 * Math.sin(t * 30);
-  for (const a of [-0.45, 0, 0.45]) {
-    const c = Math.cos(a), sn = Math.sin(a), r0 = 8, r1 = 8 + 4 * k;
-    line(ctx, [head[0] + c * r0, head[1] + 2.5 + sn * r0], [head[0] + c * r1, head[1] + 2.5 + sn * r1]);
-  }
-}
 function drawSanta(ctx, r) {
   // Along the line from his neck to his head, so it sits right whether he's standing or lying down.
   const dx = r.head[0] - r.neck[0], dy = r.head[1] - r.neck[1];
@@ -594,8 +587,8 @@ const REACT_FOR = 1.8;
 export function cameo(stage, kind) {
   const panel = stage.closest(".panel") || stage.parentElement;
   const small = panel.clientWidth < 420;
-  const s = small ? 0.72 : 0.8;
-  const STAGE = Math.round(66 * s), UP = 52, BELOW = 2;
+  const s = kind === "peek" ? 1.1 : small ? 0.72 : 0.8;
+  const STAGE = Math.round((kind === "peek" ? 24 : 66) * s), UP = 52, BELOW = 2;
   let canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
   canvas.setAttribute("aria-hidden", "true");
   canvas.className = "mascot-canvas";
@@ -608,7 +601,7 @@ export function cameo(stage, kind) {
   let fig = null, box = null, react = null, segs = [], si = 0, segT = 0, raf = 0, last = 0, closing = false, done = false;
 
   // --- Building the run of segments.
-  const RUN = 155, STRIDE = 12; // his jogging speed (units/s) and distance per radian of stride
+  const RUN = 135; // his running speed (units/s)
   const runTo = (to) => {
     const D = W2() + 30, dist = to + D, slow = 30;
     const dur = (dist - slow) / RUN + (2 * slow) / RUN;
@@ -713,6 +706,18 @@ export function cameo(stage, kind) {
           return { p, x };
         },
       },
+    ];
+  } else if (kind === "peek") {
+    // On the coach tile: he pops up from behind it, looks around, waves and ducks back down.
+    const base = P(FRONT, { hL: [-12, -43], hR: [12, -43], ep: [[-1, 1], [1, 1]] });
+    const Y = 42, up = (k) => ({ p: base, y: Y + 28 * (1 - ease(k)), eyes: true });
+    const wave = (t) => P(base, { hR: [12 + 3 * Math.sin(t * 12), -57.5], ep: [[-1, 1], [1, 0.9]] });
+    segs = [
+      { dur: 0.45, f: (t) => up(t / 0.45) },
+      { dur: 2.0, f: (t) => ({ p: P(base, { head: [3 * Math.sin((t / 2) * TAU), 0] }), y: Y, eyes: true }) },
+      { dur: 1.9, f: (t) => ({ p: mix(base, wave(t), clamp(Math.min(t, 1.9 - t) / 0.25)), y: Y, eyes: true }) },
+      { dur: 0.7, f: () => ({ p: base, y: Y, eyes: true }) },
+      { dur: 0.35, f: (t) => up(1 - t / 0.35) },
     ];
   } else if (kind === "highfive") {
     // Two of them run in from each side, jump and high-five, then run back out.
@@ -893,7 +898,7 @@ export function cameo(stage, kind) {
       if (react.inWater) rp = shift(rp, 0, 46);
       const k = clamp(Math.min(react.t / 0.12, (REACT_FOR - react.t) / 0.15));
       const from = react.from;
-      fig = { ...from, p: mix(from.p, rp, k), rot: from.rot && k < 0.5 ? from.rot : 0, eyes: k > 0.5, mark: k > 0.5 ? R.mark : null, y: react.inWater ? 0 : (from.y || 0) * (1 - k), lines: false };
+      fig = { ...from, p: mix(from.p, rp, k), rot: from.rot && k < 0.5 ? from.rot : 0, eyes: k > 0.5, mark: k > 0.5 ? R.mark : null, y: react.inWater ? 0 : kind === "peek" ? from.y : (from.y || 0) * (1 - k), lines: false };
       if (react.onBike) fig.x = (from.x || 0) - 8;
       fig.r = rig(fig.p);
       if (react.t >= REACT_FOR) react = null;
@@ -1119,27 +1124,6 @@ function scene(host, { segs, s = 0.8, floor = 2, at = 0.5, dir = 1, hold = false
 const appear = (p, dur = 0.35) => ({ dur, f: () => ({ p, eyes: true }) });
 const hold = (p, extra = {}) => ({ dur: 0.5, f: () => ({ p, eyes: true, ...extra }) });
 
-// On the coach tile: pops up, blows a whistle, points at today's note, thumbs up, then waits with his clipboard.
-export function coachCameo(host, tile) {
-  const ready = P(FRONT, { hL: [-5, -36], hR: [7, -27], ep: [[-1, 0.9], [1, 0.3]] });
-  const whistle = P(FRONT, { hR: [1.5, -51.5], ep: [[-1, 0.3], [1, 0.9]] });
-  const point = P(FRONT, { hL: [-24, -47], ep: [[-1, -0.3], [1, 0.3]], head: [-1.3, 0] });
-  const thumbs = P(FRONT, { hR: [9, -47], ep: [[-1, 0.3], [1, 0.9]] });
-  const segs = [
-    { dur: 0.6, f(t) { const u = t / 0.6; return { p: mix(P(FRONT, { hL: [-16, -60], hR: [16, -60] }), FRONT, clamp(u * 1.4 - 0.4)), y: 75 * (1 - ease(u)) - 9 * Math.sin(Math.PI * u), eyes: true }; } },
-    { dur: 1.4, f: (t) => ({ p: seq(t, [[0, FRONT], [0.25, whistle], [1.1, whistle], [1.4, FRONT]]), eyes: true, over: (ctx, r) => t > 0.2 && t < 1.15 && drawWhistle(ctx, r.handR, r.head, t - 0.2) }) },
-    { dur: 1.7, f: (t) => ({ p: seq(t, [[0, FRONT], [0.3, point], [0.55, shift(point, -1.5)], [0.75, point], [0.95, shift(point, -1.5)], [1.15, point], [1.4, point], [1.7, FRONT]]), eyes: true }) },
-    { dur: 1.4, f: (t) => ({ p: seq(t, [[0, FRONT], [0.25, thumbs], [1.1, thumbs], [1.4, FRONT]]), eyes: true, over: (ctx, r) => t > 0.2 && t < 1.15 && drawThumb(ctx, r.handR) }) },
-    { dur: 0.6, f: (t) => ({ p: mix(FRONT, ready, ease(t / 0.6)), eyes: true, over: (ctx, r) => drawClipboard(ctx, r.handL, clamp(t / 0.4)) }) },
-  ];
-  const clip = (ctx, r) => drawClipboard(ctx, r.handL);
-  return scene(host, {
-    segs: [...segs, { dur: 0.1, f: () => ({ p: ready, eyes: true, over: clip }) }],
-    s: Math.min(0.9, (host.clientHeight - 10) / 74), floor: 8, hold: true, tapEl: tile,
-    reactions: REACTIONS.map((x) => (t) => ({ p: x.p(t), mark: x.mark })),
-  });
-}
-
 // Empty lists: a shrug when nothing matches, a stretch while there's nothing yet, calm when nothing changed.
 export function emptyCameo(host, kind) {
   let segs;
@@ -1182,8 +1166,8 @@ export function hammock(host, { santa = false } = {}) {
 
 // While syncing: he jogs along the bottom of the header, across and off the other side.
 export function syncRun(host, onEnd) {
-  const SPEED = 230, STR = 15;
+  const SPEED = 190;
   const W2 = () => host.clientWidth / 2 / 0.55;
-  const run = { dur: (2 * W2() + 80) / SPEED, f: (t) => { const x = -W2() - 40 + SPEED * t; return { p: runP(x / STR), x }; } };
+  const run = { dur: (2 * W2() + 80) / SPEED, f: (t) => { const x = -W2() - 40 + SPEED * t; return { p: runP(x / STRIDE), x }; } };
   return scene(host, { segs: [run], s: 0.55, floor: 1, dir: -1, taps: false, onEnd });
 }
