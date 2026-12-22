@@ -1,9 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261222f";
-import { computeBadges } from "./badges.js?v=20261222f";
-import { pickSign } from "./coach-signs.js?v=20261222f";
+import { createBackend } from "./backend.js?v=20261222g";
+import { computeBadges } from "./badges.js?v=20261222g";
+import { pickSign } from "./coach-signs.js?v=20261222g";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -702,7 +702,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261222f";
+const MASCOT_JS = "./mascot.js?v=20261222g";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -1118,7 +1118,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261222f").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261222g").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;

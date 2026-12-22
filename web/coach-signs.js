@@ -1,6 +1,9 @@
 // What the coach's sign says when he pops up over his tile on My classes.
 // The special ones only come up when they're true for this member; praise is only for people who
-// have booked or taken a class. Never the same one twice in a row.
+// have booked or taken a class. Never the same one twice in a row, except on a holiday, when the
+// holiday's sign always shows.
+
+import { holidaySigns } from "./holidays.js?v=20261222g";
 
 const TZ = "America/Indiana/Indianapolis";
 const ymd = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
@@ -11,7 +14,7 @@ export const PRAISE = ["Great job!", "Keep it up!", "Way to go!", "Nice work!", 
 const TIMELY_ODDS = 0.65; // how often a special one is shown when one fits
 const NEW_DAYS = 7;
 
-// The sayings that fit this member right now: { usual, timely }.
+// The sayings that fit this member right now: { usual, timely, holiday }.
 export function signChoices(data, now = new Date()) {
   const today = ymd(now), tomorrow = dayAfter(today);
   const history = data.history ?? [], requests = (data.requests ?? []).filter((r) => r.cls);
@@ -36,12 +39,14 @@ export function signChoices(data, now = new Date()) {
   const joined = data.profile?.created_at;
   if (joined && now - new Date(joined) < NEW_DAYS * 86400e3) timely.push("Welcome!");
   if (new Date(today + "T12:00:00Z").getUTCDay() === 1) timely.push("Happy Monday!");
-  if (["12-31", "01-01", "01-02", "01-03"].includes(today.slice(5))) timely.push("Happy New Year!");
-  return { usual, timely };
+  if (["12-31", "01-02", "01-03"].includes(today.slice(5))) timely.push("Happy New Year!");
+  if (today.slice(5) >= "12-18" && today.slice(5) <= "12-23") timely.push("Happy Holidays!");
+  return { usual, timely, holiday: holidaySigns(today) };
 }
 
 export function pickSign(data, { now = new Date(), last = null, random = Math.random } = {}) {
-  const { usual, timely } = signChoices(data, now);
+  const { usual, timely, holiday } = signChoices(data, now);
+  if (holiday.length) return holiday[Math.floor(random() * holiday.length)];
   const fresh = (list) => list.filter((x) => x !== last);
   const special = fresh(timely);
   const from = special.length && random() < TIMELY_ODDS ? special : fresh(usual);
