@@ -487,6 +487,24 @@ function drawMedal(ctx, h) {
   ctx.beginPath(); ctx.arc(h[0], h[1] + 11, 5, 0, TAU); ctx.stroke();
   ctx.beginPath(); ctx.arc(h[0], h[1] + 11, 1.9, 0, TAU); ctx.fill();
 }
+// The coach's sign, held by its bottom edge. dir: undoes the mirroring when he's facing left, so it reads right.
+function drawSign(ctx, r, { drop, tilt }, dir) {
+  ctx.save();
+  ctx.translate((r.handL[0] + r.handR[0]) / 2, (r.handL[1] + r.handR[1]) / 2 + drop);
+  ctx.rotate(tilt);
+  ctx.scale(dir, 1);
+  ctx.font = "800 11.5px system-ui, sans-serif";
+  const text = "Great job!", w = ctx.measureText(text).width + 13, h = 17;
+  const ink = ctx.fillStyle;
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(-w / 2, -0.5 - h, w, h, 2.5) : ctx.rect(-w / 2, -0.5 - h, w, h);
+  ctx.fillStyle = ctx.paper; ctx.fill();
+  ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = ink;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(text, 0, 0.1 - h / 2);
+  for (const x of [-11.5, 11.5]) { ctx.beginPath(); ctx.arc(x, 0, 2.1, 0, TAU); ctx.fill(); } // his hands, gripping it
+  ctx.restore();
+}
 function drawSanta(ctx, r) {
   // Along the line from his neck to his head, so it sits right whether he's standing or lying down.
   const dx = r.head[0] - r.neck[0], dy = r.head[1] - r.neck[1];
@@ -588,7 +606,7 @@ export function cameo(stage, kind) {
   const panel = stage.closest(".panel") || stage.parentElement;
   const small = panel.clientWidth < 420;
   const s = kind === "peek" ? 1.1 : small ? 0.72 : 0.8;
-  const STAGE = Math.round((kind === "peek" ? 24 : 66) * s), UP = 52, BELOW = 2;
+  const STAGE = Math.round((kind === "peek" ? 42 : 66) * s), UP = 52, BELOW = 2;
   let canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
   canvas.setAttribute("aria-hidden", "true");
   canvas.className = "mascot-canvas";
@@ -708,16 +726,25 @@ export function cameo(stage, kind) {
       },
     ];
   } else if (kind === "peek") {
-    // On the coach tile: he pops up from behind it, looks around, waves and ducks back down.
+    // On the coach tile: he pops up from behind it, looks around, then reaches down, lifts a "Great job!"
+    // sign over his head and gives it a little shake before ducking back down with it.
     const base = P(FRONT, { hL: [-12, -43], hR: [12, -43], ep: [[-1, 1], [1, 1]] });
     const Y = 42, up = (k) => ({ p: base, y: Y + 28 * (1 - ease(k)), eyes: true });
-    const wave = (t) => P(base, { hR: [12 + 3 * Math.sin(t * 12), -57.5], ep: [[-1, 1], [1, 0.9]] });
+    const reach = P(base, { hL: [-11, -28], hR: [11, -28] });
+    const lift = P(base, { hL: [-11.5, -62.5], hR: [11.5, -62.5], ep: [[-1, 0.2], [1, 0.2]] });
     segs = [
       { dur: 0.45, f: (t) => up(t / 0.45) },
-      { dur: 2.0, f: (t) => ({ p: P(base, { head: [3 * Math.sin((t / 2) * TAU), 0] }), y: Y, eyes: true }) },
-      { dur: 1.9, f: (t) => ({ p: mix(base, wave(t), clamp(Math.min(t, 1.9 - t) / 0.25)), y: Y, eyes: true }) },
-      { dur: 0.7, f: () => ({ p: base, y: Y, eyes: true }) },
-      { dur: 0.35, f: (t) => up(1 - t / 0.35) },
+      { dur: 1.5, f: (t) => ({ p: P(base, { head: [3 * Math.sin((t / 1.5) * TAU), 0] }), y: Y, eyes: true }) },
+      { dur: 0.3, f: (t) => ({ p: mix(base, reach, ease(t / 0.3)), y: Y, eyes: true }) },
+      { dur: 0.5, f: (t) => { const k = ease(t / 0.5); return { p: mix(reach, lift, k), y: Y, eyes: true, sign: { drop: 5 * (1 - k), tilt: 0 } }; } },
+      { // held up, with two happy bobs
+        dur: 3.4,
+        f(t) {
+          const k = clamp(Math.min(t, 3.4 - t) / 0.3), on = t < 1.8 ? Math.sin((Math.PI * t) / 1.8) : 0;
+          return { p: lift, y: Y - 2 * osc(t, 0.6) * on, eyes: true, sign: { drop: 0, tilt: 0.05 * Math.sin((TAU * t) / 1.2) * on * k } };
+        },
+      },
+      { dur: 0.45, f: (t) => ({ p: lift, y: Y + 64 * ease(t / 0.45), eyes: true, sign: { drop: 0, tilt: 0 } }) },
     ];
   } else if (kind === "highfive") {
     // Two of them run in from each side, jump and high-five, then run back out.
@@ -866,6 +893,7 @@ export function cameo(stage, kind) {
     if (fig.lines) { ctx.lineWidth = 1.4; for (const [y, l] of [[-30, 10], [-20, 14], [-10, 8]]) line(ctx, [-26 - l, y], [-24, y]); }
     if (seg?.draw && !react) { ctx.globalAlpha = seg.prop ? alpha : 1; seg.draw(ctx, segT, fig); ctx.globalAlpha = 1; }
     drawRig(ctx, fig.r, fig.eyes);
+    if (fig.sign) drawSign(ctx, fig.r, fig.sign, dir);
     if (fig.mark) {
       const h = fig.r.head;
       ctx.save(); ctx.translate(h[0] + 7, h[1] - 9); ctx.scale(dir, 1);
@@ -880,7 +908,7 @@ export function cameo(stage, kind) {
       if (st.water && Y > floor) continue;
       bx0 = Math.min(bx0, X); bx1 = Math.max(bx1, X); by0 = Math.min(by0, Y); by1 = Math.max(by1, Y);
     }
-    box = bx0 < Infinity && !fig.buddy ? [bx0 - 12, by0 - 14, bx1 + 12, by1 + 8] : null;
+    box = bx0 < Infinity && !fig.buddy && !fig.sign ? [bx0 - 12, by0 - 14, bx1 + 12, by1 + 8] : null;
     ctx.restore();
   }
 
