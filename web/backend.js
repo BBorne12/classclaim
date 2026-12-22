@@ -65,7 +65,7 @@ export async function createBackend(cfg) {
       const { data: { user } } = await sb.auth.getUser();
       const since = new Date(Date.now() - 8 * 86400e3).toISOString();
       const changesSince = new Date(Date.now() - 30 * 86400e3).toISOString();
-      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history, newBadges, limits, coach, coachSkips, classDays, invitees] = await Promise.all([
+      const [profile, classes, requests, rules, changes, status, pending, settings, ahead, reminders, reminderRules, history, newBadges, limits, coach, coachSkips, classDays, invitees, quotas] = await Promise.all([
         q(sb.from("profiles").select("*").eq("id", user.id).single()),
         fetchAll(() => sb.from("classes").select("*").gte("starts_at", since).order("starts_at").order("slot_id")),
         fetchAll(() => sb.from("requests").select("*").eq("user_id", user.id).order("created_at")),
@@ -94,9 +94,11 @@ export async function createBackend(cfg) {
         q(sb.rpc("class_days")).catch(() => null),
         // Friends who joined from this member's invite link (extra; never blocks loading).
         q(sb.rpc("my_invitees")).catch(() => []),
+        // Which classes count toward the weekly limit (extra; null hides it, the database still applies the rules).
+        q(sb.rpc("class_quotas")).catch(() => null),
       ]);
       return { profile, classes, requests, rules, changes, status, pending, settings: settings ?? {}, ahead: ahead ?? [],
-        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [], newBadges: newBadges ?? [], limits: limits ?? [], coach: coach ?? null, coachSkips: coachSkips ?? [], classDays, invitees: invitees ?? [] };
+        reminders: reminders ?? [], reminderRules: reminderRules ?? [], history: history ?? [], newBadges: newBadges ?? [], limits: limits ?? [], coach: coach ?? null, coachSkips: coachSkips ?? [], classDays, invitees: invitees ?? [], quotas };
     },
 
     link: () => call("link"),
@@ -131,7 +133,13 @@ export async function createBackend(cfg) {
     adminStats: () => q(sb.rpc("admin_stats")),
     coachAdmin: () => call("coach_admin"),
     adminInsights: () => q(sb.rpc("admin_insights")),
-    adminLimits: () => q(sb.rpc("admin_limits")),
+    async adminLimits() {
+      const [d, s, quotas] = await Promise.all([q(sb.rpc("admin_limits")), q(sb.from("app_settings").select("total_limit").eq("id", 1).single()), q(sb.rpc("class_quotas"))]);
+      return { ...d, total_limit: s.total_limit, quotas };
+    },
+    setTotalLimit: (value) => q(sb.from("app_settings").update({ total_limit: value, updated_at: new Date().toISOString() }).eq("id", 1)),
+    // Admin: whether a class counts toward the weekly limit ("free", "counts" or "auto").
+    setClassQuota: (name, weekday, time, mode) => q(sb.rpc("set_class_quota", { p_name: name, p_weekday: weekday, p_time: time, p_mode: mode })),
     setClassLimit: (name, weekday, time, on) => q(sb.rpc("set_class_limit", { p_name: name, p_weekday: weekday, p_time: time, p_on: on })),
     // Admin: a past class removed from the schedule by mistake was held after all.
     classHappened: (slot_id) => q(sb.rpc("admin_class_happened", { p_slot: slot_id })),
@@ -251,6 +259,20 @@ function createDemoBackend() {
     return { n: l.n, w: l.w, t: l.t, room: { cap, weekly, held: 0, ahead: 0, oneoff: 0, free: cap - weekly }, line: l.othersFull ? 2 + (w ? 1 : 0) : 0,
       mine: w ? { since: w.created_at, offered_at: null, expires_at: null, pos: 3 } : null, slots };
   }
+  // Which classes count toward the weekly limit, from how full the demo's classes are.
+  function quotaList() {
+    const seen = new Map();
+    for (const c of data.classes) if (!c.removed_at && c.capacity > 0) {
+      const k = keyOf(c.name, c.weekday, c.local_time);
+      seen.set(k, Math.max(seen.get(k) ?? 0, c.booked / c.capacity));
+    }
+    return [...seen].map(([k, fill]) => {
+      const [n, w, t] = k.split("|");
+      const filled = fill >= 1 ? 3 : fill >= 0.85 ? 1 : 0, o = data.quotaChoice?.[k] ?? null;
+      return { n, w: Number(w), t, held: 4, filled, o, counts: !!limitFor(n, Number(w), t) || (o ? o === "counts" : filled > 1) };
+    });
+  }
+  const demoCounts = (r) => quotaList().find((x) => keyOf(x.n, x.w, x.t) === keyOf(r.class_name, r.weekday, r.local_time))?.counts ?? true;
   const limitFor = (n, w, t) => data.limited.find((l) => keyOf(l.n, l.w, l.t) === keyOf(n, w, t));
 
   // Pretend class history for the Badges page: the coming week's real classes, moved back 1 to 8 weeks,
@@ -362,7 +384,7 @@ function createDemoBackend() {
         reminders: data.reminders.filter((x) => x.status !== "sent"), reminderRules: data.reminderRules,
         pending: data.access.filter((r) => r.status === "pending"), settings: data.settings ?? { show_support: false, require_approval: false },
         ahead: data.requests.filter((r) => r.status === "waitlisted").map((r) => ({ slot_id: r.slot_id, ahead: r.slot_id % 3 })),
-        history: demoHistory(), limits: data.limited.map(limitStatus), coach: demoCoach(), coachSkips: data.coachSkips ?? [],
+        history: demoHistory(), limits: data.limited.map(limitStatus), quotas: quotaList(), coach: demoCoach(), coachSkips: data.coachSkips ?? [],
         invitees: [{ name: "Riley", joined: new Date(Date.now() - 20 * 86400e3).toISOString() }] });
     },
     async link() { return { full_name: data.profile.full_name, mine: [] }; },
@@ -406,8 +428,12 @@ function createDemoBackend() {
       save();
     },
     async addRule(rule) {
-      if (!data.profile.is_admin && data.rules.filter((r) => r.active).length >= (settingsNow().weekly_limit ?? 6)) {
-        throw new Error(`You can have up to ${settingsNow().weekly_limit ?? 6} weekly classes on AutoBook. Turn one off or remove it first.`);
+      if (!data.profile.is_admin) {
+        const on = data.rules.filter((r) => r.active), most = settingsNow().weekly_limit ?? 6, all = settingsNow().total_limit ?? 15;
+        if (on.length >= all) throw new Error(`You can have up to ${all} weekly classes on AutoBook in all. Turn one off or remove it first.`);
+        if (demoCounts(rule) && on.filter(demoCounts).length >= most) {
+          throw new Error(`This class counts toward your limit of ${most} weekly AutoBook classes, and you've used them all. Turn one off first, or choose a class that rarely fills: those don't count.`);
+        }
       }
       const lim = limitFor(rule.class_name, rule.weekday, rule.local_time);
       if (lim && limitStatus(lim).room.free <= 0) {
@@ -500,6 +526,7 @@ function createDemoBackend() {
       await ensure();
       const sug = data.classes.find((c) => !c.removed_at && c.capacity >= 20 && !limitFor(c.name, c.weekday, c.local_time) && c.booked >= c.capacity);
       return { share: settingsNow().popular_share ?? 50, weekly_limit: settingsNow().weekly_limit ?? 6,
+        total_limit: settingsNow().total_limit ?? 15, quotas: quotaList(),
         limited: data.limited.map((l) => { const x = limitStatus(l); return { n: l.n, w: l.w, t: l.t, room: x.room, line: x.line }; }),
         suggested: sug ? [{ n: sug.name, w: sug.weekday, t: sug.local_time, cap: sug.capacity, measured: 2, fast: 1, med: 50 }] : [] };
     },
@@ -516,6 +543,8 @@ function createDemoBackend() {
       save();
     },
     async setPopularShare(value) { data.settings = { ...settingsNow(), popular_share: value }; },
+    async setTotalLimit(value) { data.settings = { ...settingsNow(), total_limit: value }; },
+    async setClassQuota(n, w, t, mode) { data.quotaChoice = { ...data.quotaChoice, [keyOf(n, w, t)]: mode === "auto" ? null : mode }; },
     async setWeeklyLimit(value) { data.settings = { ...settingsNow(), weekly_limit: value }; },
     async joinLimitLine(x) {
       if (data.limitWaits.some((w) => keyOf(w.class_name, w.weekday, w.local_time) === keyOf(x.class_name, x.weekday, x.local_time))) return;

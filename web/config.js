@@ -15,6 +15,9 @@ window.CLASSCLAIM_CONFIG = {
   contactEmail: "hello@classclaim.cc",
   // Most weekly auto-books one member can have (must match weekly_limit() in the database).
   weeklyLimit: 6,
+  // Most in all, including classes that rarely fill and don't count toward the limit above
+  // (must match app_settings.total_limit).
+  totalLimit: 15,
   // Color groups used by the schedule (the number SuperSaaS gives each class).
   formats: {
     1: { label: "Cardio", color: "#e5484d" },

@@ -1,8 +1,8 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261221h";
-import { computeBadges } from "./badges.js?v=20261221h";
+import { createBackend } from "./backend.js?v=20261222a";
+import { computeBadges } from "./badges.js?v=20261222a";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -674,10 +674,34 @@ function weeklyNote(c, lim, now) {
   return `Popular class: all ${cap} weekly AutoBook spots are taken. Get notified when one opens.`;
 }
 
+// Whether a class uses one of the member's weekly AutoBook spots (0026_free_autobooks.sql).
+// Null when that isn't known (still loading, or the lookup failed); a class with no record yet counts.
+const isCapped = (data) => !(data.profile.is_admin || data.profile.trusted);
+const countsToward = (data, name, weekday, t) =>
+  !data.quotaByKey ? null : data.quotaByKey.get(ruleKey(name, weekday, t))?.counts ?? true;
+const quotaWhy = (x, popular) => popular ? "it's a popular class"
+  : !x || x.o === "counts" || x.held < 2 ? "" : x.filled ? `it filled ${x.filled} of the last ${x.held} times` : "";
+function quotaNote(data, c, popular) {
+  if (!data.quotaByKey || !isCapped(data)) return "";
+  const x = data.quotaByKey.get(ruleKey(c.name, c.weekday, c.local_time));
+  const lim = data.settings?.weekly_limit ?? CFG.weeklyLimit ?? 6;
+  if (x && !x.counts) return `Rarely fills, so it doesn't count toward your ${lim}.`;
+  const why = quotaWhy(x, popular);
+  return `Uses 1 of your ${lim}${why ? `: ${why}` : ""}.`;
+}
+// "Using 2 of 6, plus 5 that don't count": the active weekly classes, split by whether they count.
+function quotaUse(data) {
+  const on = data.rules.filter((r) => r.active);
+  const free = on.filter((r) => countsToward(data, r.class_name, r.weekday, r.local_time) === false).length;
+  return { used: on.length - free, free, all: on.length, lim: data.settings?.weekly_limit ?? CFG.weeklyLimit ?? 6,
+    total: data.settings?.total_limit ?? CFG.totalLimit ?? 15 };
+}
+const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, plus ${free} that ${free === 1 ? "doesn't" : "don't"} count` : ""}`;
+
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261221h";
+const MASCOT_JS = "./mascot.js?v=20261222a";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -783,6 +807,8 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
   const remRule = data.remRuleByKey.get(ruleKey(c.name, c.weekday, c.local_time));
   const remind = data.remBySlot.get(c.slot_id);
   const lim = data.limitByKey.get(ruleKey(c.name, c.weekday, c.local_time));
+  const quota = quotaNote(data, c, !!lim);
+  const qx = data.quotaByKey?.get(ruleKey(c.name, c.weekday, c.local_time));
   const state = classState(c, req, now);
   // Popular class: room left for a one-off auto-book on this date (null when not limited).
   const slotFree = lim ? lim.slots?.[String(c.slot_id)] : null;
@@ -859,6 +885,7 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
           <div>
             <b><${Icon} name="repeat" /> Every ${DAYS[c.weekday]} at ${hhmmLabel(c.local_time)}</b>
             <span class="fine">${rule?.active ? "On AutoBook every week." : rule ? "AutoBook is paused for this class." : weeklyNote(c, lim, now)}</span>
+            ${quota && html`<span class="fine">${quota}</span>`}
           </div>
           ${rule
             ? html`<button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => actions.deleteRule(rule)}>Turn off</button>`
@@ -884,7 +911,13 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
           <span><b>Admin:</b> ${lim ? `Popular class. AutoBook is limited${lim.room ? ` to ${lim.room.cap} spots` : ""}.` : "No AutoBook limit on this class."}</span>
           <button class="btn btn-ghost btn-sm" disabled=${busy}
             onClick=${() => actions.setClassLimit(c, !lim)}>${lim ? "Remove limit" : "Limit as popular"}</button>
-        </div>`}
+        </div>
+        ${data.quotaByKey && !lim && html`<div class="admin-limit fine">
+          <span><b>Weekly limit:</b> ${qx && !qx.counts ? "Doesn't count" : "Counts"} toward members' limit. ${qx?.held ? `Filled ${qx.filled} of the last ${qx.held} times.` : "No history yet."}</span>
+          <select class="select-sm" aria-label="Counts toward the weekly limit" disabled=${busy} value=${qx?.o ?? "auto"} onChange=${(e) => actions.setClassQuota(c, e.target.value)}>
+            <option value="auto">Automatic</option><option value="free">Doesn't count</option><option value="counts">Counts</option>
+          </select>
+        </div>`}`}
     </aside>`;
 }
 
@@ -1074,7 +1107,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261221h").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261222a").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -1211,9 +1244,8 @@ function PlanView({ data, now, onOpen, actions, busy }) {
     else setTimeout(() => onOpen(slot));
     close();
   };
-  const lim = data.settings?.weekly_limit || CFG.weeklyLimit || 6;
-  const activeRules = data.rules.filter((r) => r.active).length;
-  const capped = !(data.profile.is_admin || data.profile.trusted);
+  const use = quotaUse(data);
+  const capped = isCapped(data);
   const troubleCount = data.rules.filter((r) => (r.active && r.lapsed) || !nextFor(r) || (ck?.due && ck.pendingIds.has(r.id))).length;
   const next = coming[0];
   const nextWhen = next && (([h, sub]) => `${h}${h === "Today" || h === "Tomorrow" ? "" : sub ? " " + sub : ""} · ${time(next.cls.starts_at)}`)(dayHead(fYmd.format(new Date(next.cls.starts_at))));
@@ -1244,7 +1276,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
         more=${coming.length ? plural(coming.length, "class", "classes") : "Schedule"} />
       <${Tile} icon="repeat" label="AutoBook" tone=${troubleCount ? "warm" : ""} onClick=${() => setOpen("autobook")}
         title=${data.rules.length ? `${plural(data.rules.length, "weekly class", "weekly classes")}` : "Nothing on AutoBook yet"}
-        sub=${[capped && data.rules.length ? `Using ${activeRules} of ${lim}` : "", data.reminderRules.length ? plural(data.reminderRules.length, "weekly reminder") : ""].filter(Boolean).join(" · ") || (data.rules.length ? "Booked the moment booking opens" : "Choose AutoBook on any class to book it every week")}
+        sub=${[capped && data.rules.length ? quotaText(use) : "", data.reminderRules.length ? plural(data.reminderRules.length, "weekly reminder") : ""].filter(Boolean).join(" · ") || (data.rules.length ? "Booked the moment booking opens" : "Choose AutoBook on any class to book it every week")}
         foot=${troubleCount > 0 && html`<span class="coach-tag warn">${troubleCount} ${troubleCount === 1 ? "needs" : "need"} a look</span>`}
         more=${autoUpcoming ? `${autoUpcoming} upcoming` : data.rules.length ? "Manage" : "Set up"} />
       <${Tile} icon="clock" label="Recent activity" onClick=${() => setOpen("recent")}
@@ -1282,8 +1314,9 @@ function PlanView({ data, now, onOpen, actions, busy }) {
 
     ${open === "autobook" && html`<${TileCard} icon="repeat" tone=${troubleCount ? "warm" : ""} title="AutoBook" sub=${data.rules.length ? plural(data.rules.length, "weekly class", "weekly classes") : "Nothing on AutoBook yet"} onClose=${close}>
       <div class="plan-card">
-        <p class="lede">These classes are booked for you every week the moment booking opens.${!(data.profile.is_admin || data.profile.trusted) && data.rules.length > 0
-          ? ((n, lim) => n > lim ? ` You have ${n}; the limit is ${lim}, so new ones can't be added until you're under it.` : ` Using ${n} of ${lim}.`)(data.rules.filter((r) => r.active).length, data.settings?.weekly_limit ?? CFG.weeklyLimit ?? 6) : ""}</p>
+        <p class="lede">These classes are booked for you every week the moment booking opens.${capped && data.rules.length > 0
+          ? use.used > use.lim ? ` ${use.used} count toward your limit of ${use.lim}, so you can't add another that counts until you're under it.` : ` ${quotaText(use)}.` : ""}</p>
+        ${capped && data.quotaByKey && html`<p class="fine">Classes that rarely fill don't count toward your ${use.lim}. You can have up to ${use.total} in all.</p>`}
         ${(() => {
           if (!ck || ck.due) return null;
           if (ck.exempt) return html`<p class="fine checkin-line"><${Icon} name="check" size=${13} />${data.profile.is_admin ? "Admin" : "Trusted"} account: no monthly check-in needed.</p>`;
@@ -1298,7 +1331,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
             <div class="rule ${r.active && !r.lapsed ? "" : "is-paused"}" key=${r.id} style=${{ "--fc": f.color }}>
               <div class="rule-main">
                 <b>${r.class_name}</b>
-                <span>${DAYS[r.weekday]}s · ${hhmmLabel(r.local_time)}</span>
+                <span>${DAYS[r.weekday]}s · ${hhmmLabel(r.local_time)}${capped && r.active && countsToward(data, r.class_name, r.weekday, r.local_time) === false ? " · Doesn't count" : ""}</span>
                 ${next
                   ? html`<span class="fine">Next: ${fDay.format(new Date(next.starts_at))}${next.name.toLowerCase() !== r.class_name.toLowerCase() ? ` · listed as ${next.name}` : ""} · ${STATUS[classState(next, data.reqBySlot.get(next.slot_id), now)]?.label || opensLabel(next.opens_at, now)}</span>`
                   : html`<span class="warn-text"><${Icon} name="alert" size=${13} />Not on the upcoming schedule. It may have moved or been dropped.</span>`}
@@ -1658,7 +1691,7 @@ function AdminStats({ backend }) {
 
 // Popular class limits: the share of spots auto-book can use, the per-member weekly limit,
 // the limited classes and suggestions from fill-speed data.
-function LimitsAdmin({ backend, run, busy }) {
+function LimitsAdmin({ data, backend, run, busy }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
   const [open, setOpen] = useState(false);
@@ -1669,6 +1702,10 @@ function LimitsAdmin({ backend, run, busy }) {
   const go = (fn, text) => run(() => fn().then(load), text);
   const when = (x) => `${DAYS[x.w]}s · ${hhmmLabel(x.t)}`;
   const shares = [...new Set([25, 33, 40, 50, 60, 75, d.share])].sort((a, b) => a - b);
+  const totals = [...new Set([10, 12, 15, 20, 25, 30, d.total_limit])].sort((a, b) => a - b);
+  const freeCount = d.quotas.filter((x) => !x.counts).length;
+  const chosen = d.quotas.filter((x) => x.o);
+  const titled = (n) => data.classes.find((c) => c.name.trim().toLowerCase() === n)?.name ?? n;
   const perMember = [...new Set([2, 3, 4, 5, 6, 8, 10, d.weekly_limit])].sort((a, b) => a - b);
   return html`
     <${Tile} icon="bolt" label="Popular class limits" onClick=${() => setOpen(true)}
@@ -1688,13 +1725,29 @@ function LimitsAdmin({ backend, run, busy }) {
           </select>
         </li>
         <li>
-          <div class="list-main"><b>Weekly AutoBook classes per member</b><span>For everyone except you and trusted members.</span></div>
+          <div class="list-main"><b>Weekly AutoBook classes per member</b><span>For everyone except admins and trusted members. Classes that rarely fill don't count.</span></div>
           <select class="select-sm" disabled=${busy} value=${d.weekly_limit}
             onChange=${(e) => go(() => backend.setWeeklyLimit(Number(e.target.value)), `Members can now have ${e.target.value} weekly AutoBook classes.`)}>
             ${perMember.map((v) => html`<option value=${v}>${v}</option>`)}
           </select>
         </li>
+        <li>
+          <div class="list-main"><b>Most per member in all</b><span>Including classes that don't count.</span></div>
+          <select class="select-sm" disabled=${busy} value=${d.total_limit}
+            onChange=${(e) => go(() => backend.setTotalLimit(Number(e.target.value)), `Members can now have ${e.target.value} weekly AutoBook classes in all.`)}>
+            ${totals.map((v) => html`<option value=${v}>${v}</option>`)}
+          </select>
+        </li>
       </ul>
+      <h3 class="sub-head">Classes that don't count</h3>
+      <p class="fine">${freeCount} of ${d.quotas.length} weekly classes don't count toward the limit, because they filled no more than once in the last 4 times they were held. Rechecked every Monday. Popular classes always count. To choose for a class yourself, open it on the schedule.</p>
+      ${chosen.length > 0 && html`<ul class="list list-compact">
+        ${chosen.map((x) => html`
+          <li key=${x.n + x.w + x.t}>
+            <div class="list-main"><b>${titled(x.n)}</b><span>${when(x)}</span><span class="fine">You chose: ${x.o === "free" ? "doesn't count" : "counts"}${x.o === "free" && x.counts ? " (but it's a popular class, so it counts)" : ""}</span></div>
+            <button class="btn btn-ghost btn-sm" disabled=${busy} onClick=${() => go(() => backend.setClassQuota(x.n, x.w, x.t, "auto"), "Back to automatic.")}>Automatic</button>
+          </li>`)}
+      </ul>`}
       <h3 class="sub-head">Limited classes</h3>
       ${d.limited.length === 0 && html`<div class="empty">No classes are limited.</div>`}
       <ul class="list list-compact">
@@ -1798,7 +1851,7 @@ function AdminTools({ backend, settings, run, busy }) {
     </${TileCard}>`}`;
 }
 
-function RequestsView({ backend, toast, onChange, settings, run, busy }) {
+function RequestsView({ data, backend, toast, onChange, settings, run, busy }) {
   const [list, setList] = useState(null);
   const [members, setMembers] = useState([]);
   const [busyId, setBusyId] = useState(null);
@@ -1857,7 +1910,7 @@ function RequestsView({ backend, toast, onChange, settings, run, busy }) {
         <${Tile} icon="chart" label="Class insights" more="Open" href="#/insights"
           title="How full classes get" sub="The most and least popular classes and the busiest times" />
         <${AdminStats} backend=${backend} />
-        <${LimitsAdmin} backend=${backend} run=${run} busy=${busy} />
+        <${LimitsAdmin} data=${data} backend=${backend} run=${run} busy=${busy} />
         ${settings?.coach_enabled !== false && html`<${AdminCoach} backend=${backend} />`}
         <${Tile} icon="user" label="Members" more="Manage" onClick=${() => setOpen("members")}
           title=${plural(members.length, "member")} sub=${trusted ? `${trusted} trusted (skip the monthly check-in)` : "Mark trusted members here"} />
@@ -2086,7 +2139,7 @@ function AboutPage({ signedIn }) {
 
     <h2>Fair use</h2>
     <ul>
-      <li><b>A limit per person:</b> up to ${limit} weekly AutoBook classes.</li>
+      <li><b>A limit per person:</b> up to ${limit} weekly AutoBook classes. Classes that rarely fill (no more than once in the last 4 times they were held) don't count, since nobody misses out, up to ${CFG.totalLimit || 15} in all.</li>
       <li><b>A limit on popular classes:</b> on classes that fill within about an hour of booking opening, only part of the spots (half, to start) can be booked by AutoBook. The rest are left for people who book by hand.</li>
       <li><b>Monthly check-in:</b> on the 1st, members confirm the weekly classes they still want. Anything not confirmed by the 5th is paused, so spots aren't held for people who stopped coming.</li>
       <li><b>Easy to give a spot back:</b> a reminder 30 minutes before class (and the evening before, by email) has a "Can't make it" button that cancels the booking so someone else can have it.</li>
@@ -2219,7 +2272,7 @@ function MemberGuide() {
 
     <h2>Playing fair</h2>
     <ul>
-      <li>Up to <b>${limit} weekly classes</b> per person.</li>
+      <li>Up to <b>${limit} weekly classes</b> per person. Classes that rarely fill <b>don't count</b>, so you can AutoBook more of those (${CFG.totalLimit || 15} in all).</li>
       <li><b>Popular classes</b> keep spots open for people who book by hand. Join the line and you'll get the next weekly spot.</li>
       <li>Waitlists only if you say so, and giving a spot back is one tap.</li>
     </ul>
@@ -2247,7 +2300,7 @@ function AdminGuide() {
     <h2>AutoBook, with guardrails</h2>
     <div class="guide-callout warm"><b>The fair worry:</b> if software grabs spots the second booking opens, people who book by hand could be shut out, and spots could be held by people who stopped coming. ClassClaim is built around these limits so that doesn't happen:</div>
     <div class="guide-cards">
-      ${gCard("green", "A limit per person", `Up to ${limit} weekly AutoBook classes each. The admin can change the number.`)}
+      ${gCard("green", "A limit per person", `Up to ${limit} weekly AutoBook classes each. Classes that rarely fill don't count, up to ${CFG.totalLimit || 15} in all. The admin can change both numbers.`)}
       ${gCard("red", "Limits on popular classes", "On classes that fill within about an hour, only half the spots (adjustable) can be booked by AutoBook. The rest stay open for people booking by hand.")}
       ${gCard("purple", "Monthly check-in", "On the 1st, members confirm the weekly classes they still want. Anything not confirmed by the 5th is paused.")}
       ${gCard("yellow", "Giving spots back is easy", `The evening email, morning email and 30-minute reminder each have a "Can't make it" button that cancels and frees the spot.`)}
@@ -2266,7 +2319,7 @@ function AdminGuide() {
     <h2>Admin tools</h2>
     <div class="guide-cards">
       ${gCard("blue", "Members and approvals", "Choose whether new members need approval (admins are notified either way), remove a member if needed, and mark trusted members who skip the check-in.")}
-      ${gCard("green", "Fair-use settings", "The weekly limit, the share of spots on popular classes, and which classes are limited, suggested by how fast they fill.")}
+      ${gCard("green", "Fair-use settings", "The weekly limit, which classes don't count toward it, the share of spots on popular classes, and which classes are limited, suggested by how fast they fill.")}
       ${gCard("red", "Controls and tests", "Pause all booking, switch the AI coach on or off, and send test emails and notifications.")}
     </div>
     ${gShots(gShot("admin-stats", "Activity at a glance"), gShot("admin-limits", "Popular class limits"), gShot("admin-coach", "Coach today"))}
@@ -2553,6 +2606,7 @@ function App({ backend }) {
       remRuleByKey: new Map((raw.reminderRules ?? []).map((r) => [ruleKey(r.class_name, r.weekday, r.local_time), r])),
       reminderRules: raw.reminderRules ?? [],
       limits: raw.limits ?? [],
+      quotaByKey: raw.quotas ? new Map(raw.quotas.map((x) => [ruleKey(x.n, x.w, x.t), x])) : null,
       limitByKey: new Map((raw.limits ?? []).map((l) => [ruleKey(l.n, l.w, l.t), l])),
       badges: computeBadges(raw.history ?? [], { now: new Date(), formats: FORMATS, classDays: raw.classDays }),
     };
@@ -2601,6 +2655,8 @@ function App({ backend }) {
       `You'll get a reminder every ${DAYS[c.weekday]} when booking opens for ${c.name}.`),
     deleteReminderRule: (r) => run(() => backend.deleteReminderRule(r.id), "Weekly reminder removed."),
     classHappened: (c) => run(() => backend.classHappened(c.slot_id), `${c.name} is marked as held.`),
+    setClassQuota: (c, mode) => run(() => backend.setClassQuota(c.name, c.weekday, c.local_time, mode),
+      mode === "auto" ? `${c.name} is back to automatic.` : mode === "free" ? `${c.name} no longer counts toward the weekly limit.` : `${c.name} now counts toward the weekly limit.`),
     setClassLimit: (c, on) => run(() => backend.setClassLimit(c.name, c.weekday, c.local_time, on),
       on ? `${c.name} on ${DAYS[c.weekday]}s is now limited.` : `${c.name} on ${DAYS[c.weekday]}s is no longer limited.`),
     joinLine: (c) => run(() => backend.joinLimitLine({ class_name: c.name, weekday: c.weekday, local_time: c.local_time }),
@@ -2688,7 +2744,7 @@ function App({ backend }) {
         : page === "changes" ? html`<${ChangesView} data=${data} onOpen=${setOpenSlot} />`
         : page === "badges" ? html`<${BadgesView} data=${data} />`
         : page === "insights" && data.profile.is_admin ? html`<${InsightsView} backend=${backend} now=${now} />`
-        : page === "requests" && data.profile.is_admin ? html`<${RequestsView} backend=${backend} toast=${toast} onChange=${reload} settings=${data.settings} run=${run} busy=${busy} />`
+        : page === "requests" && data.profile.is_admin ? html`<${RequestsView} data=${data} backend=${backend} toast=${toast} onChange=${reload} settings=${data.settings} run=${run} busy=${busy} />`
         : page === "invite" ? html`<${InviteView} data=${data} toast=${toast} />`
         : html`<${CheckinBanner} data=${data} now=${now} actions=${actions} busy=${busy} review=${true} /><${ScheduleView} data=${data} now=${now} onOpen=${setOpenSlot} filters=${filters} setFilters=${setFilters} />`}
     </main>
