@@ -488,13 +488,13 @@ function drawMedal(ctx, h) {
   ctx.beginPath(); ctx.arc(h[0], h[1] + 11, 1.9, 0, TAU); ctx.fill();
 }
 // The coach's sign, held by its bottom edge. dir: undoes the mirroring when he's facing left, so it reads right.
-function drawSign(ctx, r, { drop, tilt }, dir) {
+function drawSign(ctx, r, { drop, tilt }, text, dir) {
   ctx.save();
   ctx.translate((r.handL[0] + r.handR[0]) / 2, (r.handL[1] + r.handR[1]) / 2 + drop);
   ctx.rotate(tilt);
   ctx.scale(dir, 1);
   ctx.font = "800 11.5px system-ui, sans-serif";
-  const text = "Great job!", w = ctx.measureText(text).width + 13, h = 17;
+  const w = ctx.measureText(text).width + 13, h = 17;
   const ink = ctx.fillStyle;
   ctx.beginPath(); ctx.roundRect ? ctx.roundRect(-w / 2, -0.5 - h, w, h, 2.5) : ctx.rect(-w / 2, -0.5 - h, w, h);
   ctx.fillStyle = ctx.paper; ctx.fill();
@@ -602,7 +602,7 @@ const REACT_FOR = 1.8;
 // ---------------------------------------------------------------------------
 // One appearance. stage: an empty block just above the AutoBook box. Returns a cleanup function.
 
-export function cameo(stage, kind) {
+export function cameo(stage, kind, { sign = "Great job!" } = {}) {
   const panel = stage.closest(".panel") || stage.parentElement;
   const small = panel.clientWidth < 420;
   const s = kind === "peek" ? 1.1 : small ? 0.72 : 0.8;
@@ -726,8 +726,8 @@ export function cameo(stage, kind) {
       },
     ];
   } else if (kind === "peek") {
-    // On the coach tile: he pops up from behind it, looks around, then reaches down, lifts a "Great job!"
-    // sign over his head and gives it a little shake before ducking back down with it.
+    // On the coach tile: he pops up from behind it, looks around, then reaches down, lifts a sign
+    // (coach-signs.js picks the words) over his head and gives it a little shake before ducking back down with it.
     const base = P(FRONT, { hL: [-12, -43], hR: [12, -43], ep: [[-1, 1], [1, 1]] });
     const Y = 42, up = (k) => ({ p: base, y: Y + 28 * (1 - ease(k)), eyes: true });
     const reach = P(base, { hL: [-11, -28], hR: [11, -28] });
@@ -893,7 +893,7 @@ export function cameo(stage, kind) {
     if (fig.lines) { ctx.lineWidth = 1.4; for (const [y, l] of [[-30, 10], [-20, 14], [-10, 8]]) line(ctx, [-26 - l, y], [-24, y]); }
     if (seg?.draw && !react) { ctx.globalAlpha = seg.prop ? alpha : 1; seg.draw(ctx, segT, fig); ctx.globalAlpha = 1; }
     drawRig(ctx, fig.r, fig.eyes);
-    if (fig.sign) drawSign(ctx, fig.r, fig.sign, dir);
+    if (fig.sign) drawSign(ctx, fig.r, fig.sign, sign, dir);
     if (fig.mark) {
       const h = fig.r.head;
       ctx.save(); ctx.translate(h[0] + 7, h[1] - 9); ctx.scale(dir, 1);

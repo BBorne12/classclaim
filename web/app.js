@@ -1,8 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261222e";
-import { computeBadges } from "./badges.js?v=20261222e";
+import { createBackend } from "./backend.js?v=20261222f";
+import { computeBadges } from "./badges.js?v=20261222f";
+import { pickSign } from "./coach-signs.js?v=20261222f";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -701,7 +702,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261222e";
+const MASCOT_JS = "./mascot.js?v=20261222f";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -982,13 +983,21 @@ const aheadShort = (n) => n === 0 ? "First ClassClaim member" : `${n} ClassClaim
 // The AI coach, at the top of My classes: one personal line a day written by the server (about their
 // streak, badges and classes), a heads-up when needed, and now and then a class suggestion.
 const COACH_GOALS = ["Strength", "Cardio", "Yoga and stretch", "Water", "Low impact", "Mornings", "Evenings", "Weekends"];
+// The words on his sign, remembering the last one so it changes each time.
+function nextSign(data) {
+  let last = null;
+  try { last = localStorage.getItem("cc.coachSign"); } catch { /* private mode */ }
+  const sign = pickSign(data, { last });
+  try { localStorage.setItem("cc.coachSign", sign); } catch { /* private mode */ }
+  return sign;
+}
 function CoachLine({ data, onOpen, actions, busy }) {
   const n = data.coach?.notes?.[0];
   const [open, setOpen] = useState(false);
-  // Now and then he peeks over the top of the tile and holds up a "Great job!" sign.
+  // Now and then he peeks over the top of the tile and holds up a sign.
   const stage = useRef(null);
   const [guy] = useState(() => mascotTurn("coach", 0.25, 6));
-  useMascot(stage, guy && !!n?.line, (m, el) => m.cameo(el, "peek"), 450);
+  useMascot(stage, guy && !!n?.line, (m, el) => m.cameo(el, "peek", { sign: nextSign(data) }), 450);
   if (data.settings?.coach_enabled === false || !n?.line) return null;
   const hasPick = n.suggestion && n.suggestion_slot != null && data.classes.some((c) => c.slot_id === n.suggestion_slot);
   const extra = [n.heads_up && "heads-up", hasPick && "idea"].filter(Boolean);
@@ -1109,7 +1118,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261222e").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261222f").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
