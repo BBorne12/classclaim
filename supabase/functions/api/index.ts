@@ -12,7 +12,7 @@ import Anthropic from "npm:@anthropic-ai/sdk@1.23.0";
 import { jsonSchemaOutputFormat } from "npm:@anthropic-ai/sdk@1.23.0/helpers/json-schema";
 // The same badge rules the app uses (web/badges.js), pinned to a commit so the two can't drift by surprise.
 // When web/badges.js changes, update this commit too.
-import { computeBadges } from "https://cdn.jsdelivr.net/gh/BBorne12/classclaim@f7557915fca8c69b0bf05d897c11a71a31157181/web/badges.js";
+import { computeBadges } from "https://cdn.jsdelivr.net/gh/BBorne12/classclaim@4706fca76eacb4561e3d860ceff8de5f072ef165/web/badges.js";
 
 const SCHEDULE_URL = Deno.env.get("SCHEDULE_URL") ??
   "https://www.supersaas.com/schedule/Monon_Community_Center/Group_Fitness_Schedule";
