@@ -1,9 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
-import { useState, useEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
+import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261222g";
-import { computeBadges } from "./badges.js?v=20261222g";
-import { pickSign } from "./coach-signs.js?v=20261222g";
+import { createBackend } from "./backend.js?v=20261222h";
+import { computeBadges } from "./badges.js?v=20261222h";
+import { pickSign } from "./coach-signs.js?v=20261222h";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -96,6 +96,8 @@ const ICONS = {
   skip: "M6 6l8 6-8 6V6zM17 6v12",
   chevL: "M15 18l-6-6 6-6",
   chevR: "M9 6l6 6-6 6",
+  checkCircle: "M12 21a9 9 0 100-18 9 9 0 000 18zM8 12.4l2.8 2.8L16 9.8",
+  swap: "M7 20V4M3.5 7.5L7 4l3.5 3.5M17 4v16M13.5 16.5L17 20l3.5-3.5",
   repeat: "M17 2l4 4-4 4M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 01-3 3H3",
   calendar: "M7 3v3M17 3v3M4 9h16M6 5h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2z",
   clock: "M12 7v5l3 2M12 21a9 9 0 100-18 9 9 0 000 18z",
@@ -702,7 +704,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261222g";
+const MASCOT_JS = "./mascot.js?v=20261222h";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -1118,7 +1120,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261222g").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261222h").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -2485,6 +2487,33 @@ const logo = html`<svg viewBox="0 0 100 100" width="28" height="28" aria-hidden=
 // ---------------------------------------------------------------------------
 // App shell
 
+// On phones the main tabs are a bar at the bottom. It steps aside while the on-screen keyboard is open,
+// so it never sits on top of the keyboard. (Going by the space left, not just focus: a phone's back button
+// can put the keyboard away while the field keeps its focus.)
+function useKeyboardOpen() {
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    let full = 0, width = 0;
+    const check = () => {
+      if (innerWidth !== width) { width = innerWidth; full = 0; }
+      const h = vv.height * vv.scale;
+      full = Math.max(full, h);
+      const typing = document.activeElement?.matches?.("input, textarea, [contenteditable]");
+      document.documentElement.classList.toggle("keyboard-open", !!typing && h < full * 0.78);
+    };
+    check();
+    vv.addEventListener("resize", check);
+    document.addEventListener("focusin", check);
+    document.addEventListener("focusout", check);
+    return () => {
+      vv.removeEventListener("resize", check);
+      document.removeEventListener("focusin", check);
+      document.removeEventListener("focusout", check);
+    };
+  }, []);
+}
+
 function useRoute() {
   const [hash, setHash] = useState(location.hash);
   useEffect(() => {
@@ -2498,6 +2527,13 @@ function useRoute() {
 
 function App({ backend }) {
   const route = useRoute();
+  useKeyboardOpen();
+  // Each page starts at its top (the phone's bottom bar can switch pages from anywhere on one).
+  const lastPage = useRef(route.name);
+  useLayoutEffect(() => {
+    if (lastPage.current !== route.name) scrollTo(0, 0);
+    lastPage.current = route.name;
+  }, [route.name]);
   const [session, setSession] = useState(undefined);
   const [stalled, setStalled] = useState(false);
   const [raw, setRaw] = useState(null);
@@ -2692,8 +2728,11 @@ function App({ backend }) {
   if (error && !data) return html`<div class="loading"><div class="empty">${error}<br /><button class="btn btn-ghost mt" onClick=${reload}>Try again</button></div></div>`;
   if (!data) return html`<div class="loading"><div class="spinner"></div></div>`;
 
-  const tabs = [["schedule", "Schedule"], ["plan", "My classes"], ["changes", "Changes"], ["invite", "Invite"],
-    ...(data.profile.is_admin ? [["requests", "Admin"]] : [])];
+  const tabs = [["schedule", "Schedule", "calendar"], ["plan", "My classes", "checkCircle"], ["changes", "Changes", "swap"], ["invite", "Invite", "userPlus"],
+    ...(data.profile.is_admin ? [["requests", "Admin", "tool"]] : [])];
+  const tabOn = (k) => page === k || (k === "requests" && page === "insights") || (k === "plan" && page === "badges");
+  // Tapping the tab you're already on goes back to the top.
+  const tabTap = (k) => { if (page === k) scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); };
   const pendingCount = data.pending?.length ?? 0;
   const myCount = data.requests.filter((r) => r.cls && new Date(r.cls.starts_at) > now && ["booked", "waitlisted", "scheduled"].includes(r.status)).length;
   const st = data.status;
@@ -2703,8 +2742,8 @@ function App({ backend }) {
     ${backend.mode === "demo" && html`<div class="demo-bar">Demo: real schedule, pretend bookings. Nothing is sent to the class site. <a href=${location.pathname}>Exit demo</a></div>`}
     <header class="top">
       <a class="brand" href="#/schedule"><span class="logo">${logo}</span><span>${CFG.appName || "ClassClaim"}</span></a>
-      <nav class="tabs">
-        ${tabs.map(([k, label]) => html`<a href=${"#/" + k} class=${page === k || (k === "requests" && page === "insights") || (k === "plan" && page === "badges") ? "on" : ""}>${label}${k === "plan" && myCount > 0 && html`<span class="count">${myCount}</span>`}${k === "requests" && pendingCount > 0 && html`<span class="count count-alert">${pendingCount}</span>`}</a>`)}
+      <nav class="tabs" aria-label="Main">
+        ${tabs.map(([k, label, icon]) => html`<a href=${"#/" + k} class=${tabOn(k) ? "on" : ""} aria-current=${page === k ? "page" : null} onClick=${() => tabTap(k)}><span class="tab-icon" aria-hidden="true"><${Icon} name=${icon} size=${23} /></span><span>${label}</span>${k === "plan" && myCount > 0 && html`<span class="count">${myCount}</span>`}${k === "requests" && pendingCount > 0 && html`<span class="count count-alert">${pendingCount}</span>`}</a>`)}
       </nav>
       <div class="top-right">
         <button class="sync ${st?.last_sync_ok === false ? "bad" : ""} ${syncing ? "spinning" : ""}" onClick=${syncNow} disabled=${syncing}

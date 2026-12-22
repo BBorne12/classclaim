@@ -112,6 +112,7 @@ h2 { font-size: 1.0625rem; }
 }
 .tabs a:hover { background: var(--surface-2); color: var(--text); }
 .tabs a.on { background: var(--accent-soft); color: var(--accent); }
+.tab-icon { display: none; }
 .count { background: var(--accent); color: #fff; border-radius: 99px; font-size: 0.6875rem; padding: 0 6px; line-height: 17px; }
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 14px; position: relative; }
 .sync { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; color: var(--text-3); }
@@ -137,6 +138,8 @@ h2 { font-size: 1.0625rem; }
 .menu-item .switch { margin-left: auto; }
 .menu-hint { margin-left: auto; font-size: 0.75rem; color: var(--text-3); }
 
+/* Clear of the notch when a phone is on its side */
+#app { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
 main { max-width: 1480px; margin: 0 auto; padding: 22px 24px 60px; }
 .notice {
   display: flex; align-items: center; gap: 10px; padding: 12px 14px; margin-bottom: 16px; border-radius: 10px;
@@ -429,16 +432,27 @@ html.modal-open, html.modal-open body, html.menu-open, html.menu-open body { ove
   body { font-size: 0.9375rem; }
   /* The top bar scrolls away on phones so the pinned day bar gets the space */
   .top { position: relative; z-index: 25; padding: 0 14px; gap: 10px; height: auto; min-height: 56px; flex-wrap: wrap; }
-  .tabs { order: 3; width: 100%; overflow-x: auto; padding-bottom: 8px; }
-  .tabs { gap: 2px; scrollbar-width: none; }
-  .tabs::-webkit-scrollbar { display: none; }
-  .tabs { justify-content: space-between; }
-  .tabs a { font-size: 0.875rem; white-space: nowrap; padding: 7px 6px; flex: none; gap: 4px; }
-  /* Five tabs (admin): size the labels to the screen width and make counts corner badges so the row fits */
-  .tabs:has(> a:nth-child(5)) a { position: relative; font-size: min(0.875rem, 4.1vw); padding: 9px 4px 6px; }
-  .tabs:has(> a:nth-child(5)) .count { position: absolute; top: 0; right: 0; font-size: 0.6rem; line-height: 0.9rem; padding: 0 4px; min-width: 0.9rem; text-align: center; }
+  /* The main tabs are a bar of buttons along the bottom. (No blur on the header here: that would trap the
+     bar inside it.) Pop-ups and their shaded background sit above it. */
+  .top { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .tabs {
+    position: fixed; left: 0; right: 0; bottom: 0; gap: 0; overflow: visible;
+    padding: 6px max(6px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+    background: var(--surface); border-top: 1px solid var(--border); box-shadow: 0 -4px 16px rgba(16, 24, 56, .06);
+  }
+  .tabs a, html.large-text .tabs a {
+    position: relative; flex: 1 1 0; min-width: 0; flex-direction: column; justify-content: center; gap: 3px; padding: 2px 0;
+    border-radius: 12px; font-size: min(0.75rem, 3.6vw); line-height: 1.3; white-space: nowrap; -webkit-tap-highlight-color: transparent;
+  }
+  .tabs a:hover, .tabs a.on { background: none; }
+  .tab-icon { display: grid; place-items: center; width: 54px; height: 30px; border-radius: 99px; }
+  .tabs a.on .tab-icon { background: var(--accent-soft); }
+  .tabs a:active .tab-icon { background: var(--surface-2); }
+  .tabs .count { position: absolute; top: -1px; left: calc(50% + 4px); box-shadow: 0 0 0 2px var(--surface); }
+  html.keyboard-open .tabs { display: none; }
+  .toasts { bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
   .sync { display: none; }
-  main { padding: 14px 14px 60px; }
+  main { padding: 14px 14px calc(6.25rem + env(safe-area-inset-bottom)); }
   .toolbar { gap: 10px; margin-bottom: 10px; }
   .search { min-width: 0; flex: 1 1 100%; height: 40px; }
   .filters { width: 100%; }
