@@ -106,6 +106,17 @@ function drawRig(ctx, r, eyes) {
 // ---------------------------------------------------------------------------
 // Poses and props
 
+// Arms for running: each swings from the shoulder with the elbow held bent at about a right angle, so
+// the hand comes up toward the chin in front and the elbow drives back behind, opposite to the legs.
+// q is the phase of the leg on the same side; size 0 → hanging at his sides.
+function armSwing(hip, lean, q, size = 1) {
+  const neck = [hip[0] + Math.sin(lean) * B.torso, hip[1] - Math.cos(lean) * B.torso];
+  const fwd = -Math.sin(q), a = (-0.2 + 0.66 * fwd) * size, b = a + lerp(0.15, 2.1 + 0.06 * fwd, clamp(size * 1.8));
+  const elbow = [neck[0] + B.upper * Math.sin(a), neck[1] + B.upper * Math.cos(a)];
+  const hand = [elbow[0] + B.fore * Math.sin(b), elbow[1] + B.fore * Math.cos(b)];
+  return { hand, bend: [elbow[0] - (neck[0] + hand[0]) / 2, elbow[1] - (neck[1] + hand[1]) / 2] };
+}
+
 // One running frame; the phase moves one stride per 2π. amt 0 → standing still.
 // A jog: long strides, the foot lifts through the swing (heel flicking up behind first), and the hip
 // rises and falls smoothly once per step, highest when the legs are spread.
@@ -114,18 +125,20 @@ function runP(ph, amt = 1) {
     const up = Math.max(0, (Math.cos(q) + 0.2) / 1.2);
     return [12 * Math.sin(q) * amt, -10 * up * up * (1 - 0.35 * Math.sin(q)) * amt];
   };
-  const arm = (q) => [3 - 9 * Math.sin(q) * amt, lerp(-25.5, -31 + 2.5 * Math.cos(q), amt)];
   const s = Math.sin(ph), bob = 3.4 * s * s * amt;
-  return { v: "s", hip: [2 * amt, HIP + 3.6 * amt - bob], lean: 0.04 + 0.14 * amt, fL: leg(ph), fR: leg(ph + Math.PI), hL: arm(ph), hR: arm(ph + Math.PI), ep: [[-1, 0.8], [-1, 0.8]] };
+  const hip = [2 * amt, HIP + 3.6 * amt - bob], lean = 0.04 + 0.14 * amt;
+  const L = armSwing(hip, lean, ph, amt), R = armSwing(hip, lean, ph + Math.PI, amt);
+  return { v: "s", hip, lean, fL: leg(ph), fR: leg(ph + Math.PI), hL: L.hand, hR: R.hand, ep: [L.bend, R.bend] };
 }
 
 // Knees up, in place. size 1 = high knees, smaller for marching.
 function kneesP(t, per, size = 1) {
   const ph = (TAU * t) / per;
   const leg = (q) => { const up = Math.max(0, Math.sin(q)) * size; return [2 + 6 * up, -15 * up]; };
-  const arm = (q) => { const fwd = Math.sin(q + Math.PI) * size; return [4 + 8 * fwd, -31 - 3 * Math.max(0, fwd)]; };
   const bounce = 1.2 * Math.abs(Math.sin(ph)) * size;
-  return { v: "s", hip: [1, HIP + 0.5 - bounce * 0.4], lean: 0.08, fL: leg(ph), fR: leg(ph + Math.PI), hL: arm(ph), hR: arm(ph + Math.PI), ep: [[-1, 1], [-1, 1]] };
+  const hip = [1, HIP + 0.5 - bounce * 0.4], lean = 0.08;
+  const L = armSwing(hip, lean, ph, size), R = armSwing(hip, lean, ph + Math.PI, size);
+  return { v: "s", hip, lean, fL: leg(ph), fR: leg(ph + Math.PI), hL: L.hand, hR: R.hand, ep: [L.bend, R.bend] };
 }
 
 const HANDS_ON_HIPS = { hL: [-4.5, -30], hR: [4.5, -30], ep: [[-1, -0.2], [1, -0.2]] };
