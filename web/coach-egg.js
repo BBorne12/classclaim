@@ -5,7 +5,7 @@
 // Let go and he gets a moment to finish before the card comes down (on phones it covers the whole width).
 // (The Streak card has its own: stickman.js.)
 
-import { FRONT, SIDE, P, mix, shift, seq, rig, drawRig, drawChair } from "./mascot.js?v=20261222i";
+import { FRONT, SIDE, P, mix, shift, seq, rig, drawRig, drawChair } from "./mascot.js?v=20261222j";
 
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -20,15 +20,15 @@ const line = (ctx, ...pts) => { ctx.beginPath(); ctx.moveTo(...pts[0]); for (con
 //   h: how high the card's bottom edge is; x: how far it's been moved sideways; v: how fast it's rising
 //   p: how far through its travel (0 to 1); t: seconds so far; rel: seconds since it was let go (null while held)
 //   and for the scene to set: bump (px it knocks the card up), tug (px it drags it down), tilt (radians)
-// scale: how big he's drawn. top: the highest the card goes. show: let go below this and the card just drops.
+// top: the highest the card goes. show: let go below this and the card just drops.
 // keep, hold: once let go, the card settles to height `keep` and stays for `hold` seconds, then drops
 // (or is lowered over `lower` seconds).
 
-function put(ctx, p, x, y, { eyes = true, rot = 0, piv = [0, -28] } = {}) {
+function put(ctx, p, x, y, { rot = 0, piv = [0, -28] } = {}) {
   ctx.save(); ctx.translate(x, y);
   if (rot) { ctx.translate(...piv); ctx.rotate(rot); ctx.translate(-piv[0], -piv[1]); }
   const r = rig(p);
-  drawRig(ctx, r, eyes);
+  drawRig(ctx, r, false); // no face
   ctx.restore();
   return r;
 }
@@ -54,9 +54,10 @@ function feet() {
 }
 
 const SCENES = {
-  // He's under the card, pressing it up overhead: squatting low at first, standing tall at the top.
+  // He's under the card, pressing it up overhead: squatting low at first, standing tall at full
+  // reach. Pull it higher than that and he hangs on, feet off the floor.
   lift: {
-    scale: 2, top: 62, give: 0.62, show: 46, hold: 1.0, lower: 0.9,
+    top: 150, give: 1.7, show: 46, keep: 61, hold: 1.3, lower: 0.9,
     make() {
       let x = 0, strain = 0, ft = [[0, 0], [0, 0]], sweat = [], next = 0;
       const walk = feet();
@@ -74,13 +75,17 @@ const SCENES = {
           sweat = sweat.filter((d) => d.y < 0);
         },
         draw(ctx, st) {
-          const h = clamp(st.h, 43, 61.6), j = strain * 0.7 * Math.sin(st.t * 47);
+          const up = Math.max(0, st.h - 61.6), h = clamp(st.h, 43, 61.6), j = strain * 0.7 * Math.sin(st.t * 47);
           const p = P(FRONT, { hip: [x + j, -(h - 36.2)], fL: ft[0], fR: ft[1], hL: [st.x - 13, -h + 1.2], hR: [st.x + 13, -h + 1.2], kp: [[-1, -0.35], [1, -0.35]], ep: [[-1, 0.25], [1, 0.25]] });
           p.lean = clamp((st.x - x) / 40, -0.15, 0.15);
-          put(ctx, p, 0, 0);
+          if (up > 0) { // off the floor: legs dangle and kick
+            const k = ease(clamp(up / 8)), kick = 5 * Math.sin(st.t * 9), sway = clamp((st.x - x) * -0.8, -12, 12);
+            Object.assign(p, mix(p, P(p, { fL: [x + sway - 4 + kick, -2 - 2 * Math.max(0, kick / 5)], fR: [x + sway + 4 + kick, -2 + 2 * Math.min(0, kick / 5)] }), k));
+          }
+          put(ctx, p, 0, -up);
           ctx.lineWidth = 1.5;
           for (const d of sweat) line(ctx, [d.x, d.y], [d.x - d.vx * 0.03, d.y - d.vy * 0.03 - 1.5]);
-          if (st.rel != null && st.rel < 0.7) mark(ctx, "!", st.x + 24, -h + 14, 14);
+          if (st.rel != null && st.rel < 0.7) mark(ctx, "!", st.x + 24, -st.h + 14, 14);
         },
       };
     },
@@ -88,7 +93,7 @@ const SCENES = {
 
   // The coach, asleep in a chair on the sideline. Caught, he jumps up and gets very busy with his clipboard.
   sideline: {
-    scale: 1.85, top: 128, give: 0.8, show: 60, keep: 78, hold: 1.75,
+    top: 205, give: 0.8, show: 60, keep: 78, hold: 1.75,
     make() {
       const ASLEEP = P(SIDE, { hip: [-7, -17], lean: -0.1, fL: [9, 0], fR: [6, 0], hL: [3, -19], hR: [1, -19], kp: [[1, -1], [1, -1]], head: [3.6, 2.6] });
       const AWAKE = P(ASLEEP, { lean: 0.05, head: [0, 0] });
@@ -113,7 +118,7 @@ const SCENES = {
       return {
         step(st, dt) {
           t += dt;
-          stir = clamp(stir + (st.h > 52 && Math.abs(st.v) > 12 ? dt * 5 : -dt * 1.2));
+          stir = clamp(stir + (st.h > 52 && Math.abs(st.v) > 20 ? dt * 5 : -dt * 1.2));
           if (state === "asleep" && st.rel == null && st.h > 74) go("jump");
           if (state === "jump" && t > 0.6) go("busy");
           if (state === "busy" && st.rel != null && st.rel > 0.35) { from = busy(st); go("sit"); }
@@ -123,14 +128,14 @@ const SCENES = {
             x += (clamp(20 + st.x * 1.1, 12, 48) - x) * (1 - Math.exp(-dt * 6));
             ft = walk(x, 5, dt);
           }
-          cheer = clamp(cheer + (state === "busy" && st.rel == null && (st.h > 104 || Math.abs(st.v) > 90) ? dt * 5 : -dt * 3));
+          cheer = clamp(cheer + (state === "busy" && st.rel == null && (st.h > 120 || Math.abs(st.v) > 150) ? dt * 5 : -dt * 3));
         },
         draw(ctx, st) {
           drawChair(ctx);
           if (state === "asleep") {
             const breathe = 0.6 * Math.sin(st.t * 2.2), up = ease(stir);
             const p = mix(P(ASLEEP, { head: [3.6, 2.6 + breathe] }), AWAKE, up * 0.8);
-            const r = put(ctx, p, 0, 0, { eyes: false });
+            const r = put(ctx, p, 0, 0);
             clipboard(ctx, 21, -7, 0.12);
             if (up < 0.5) for (let i = 0; i < 3; i++) {
               const a = ((st.t + i * 0.7) % 2.1) / 2.1;
@@ -158,9 +163,9 @@ const SCENES = {
 
   // Bouncing on a trampoline, as high as the card leaves room for. With enough room, he flips.
   trampoline: {
-    scale: 1.6, top: 156, give: 0.85, show: 60, keep: 100, hold: 1.5,
+    top: 215, give: 0.8, show: 60, keep: 100, hold: 1.5,
     make() {
-      const BED = 10, G = 430, TALL = 61;
+      const BED = 10, G = 520, TALL = 61;
       const UP = P(FRONT, { hL: [-13, -57], hR: [13, -57], ep: [[-1, 0.5], [1, 0.5]], fL: [-3, 0], fR: [3, 0] });
       const WIDE = P(FRONT, { hL: [-17, -48], hR: [17, -48], ep: [[-1, 0.7], [1, 0.7]], fL: [-8, -2], fR: [8, -2] });
       const TUCK = P(FRONT, { hip: [0, -24], lean: 0, fL: [-4, -13], fR: [4, -13], hL: [-7.5, -22], hR: [7.5, -22], kp: [[-1, -0.7], [1, -0.7]], ep: [[-1, 0.2], [1, 0.2]], head: [0, 2] });
@@ -168,13 +173,14 @@ const SCENES = {
       let z = 0, vz = 0, x = 0, vx = 0, ct = 0, air = 0, T = 0.4, flip = 0, dip = 3, ground = true, side = 1;
       return {
         step(st, dt) {
+          st.need = ground ? 0 : z + BED + TALL + 4; // let go mid-air: the card waits for him to come down
           if (ground) {
             ct += dt / 0.2; z = -dip * Math.sin(Math.PI * clamp(ct));
             if (ct >= 1) {
-              const J = clamp(st.h - BED - TALL - 5, 3, 72);
+              const J = clamp(st.h - BED - TALL - 5, 3, 112);
               ground = false; z = 0; vz = Math.sqrt(2 * G * J); air = 0; T = (2 * vz) / G;
               vx = (clamp(st.x, -18, 18) - x) / T;
-              flip = J > 32 ? (side = -side) : 0; dip = clamp(2.5 + J * 0.09, 3, 8);
+              flip = J > 32 ? (side = -side) * (J > 88 ? 2 : 1) : 0; dip = clamp(2.5 + J * 0.09, 3, 8);
             }
           } else {
             air += dt; vz -= G * dt; z += vz * dt; x += vx * dt;
@@ -206,7 +212,7 @@ const SCENES = {
 
   // Skipping rope: faster the higher and quicker the pull, up to two turns a jump. Let go and he trips up.
   jumprope: {
-    scale: 1.75, top: 132, give: 0.8, show: 60, keep: 80, hold: 1.75,
+    top: 205, give: 0.8, show: 60, keep: 80, hold: 1.75,
     make() {
       let turn = 0.25, x = 0, zip = 0, dbl = false, bx = 0;
       const rope = (ctx, l, r, Y, wide) => {
@@ -217,7 +223,7 @@ const SCENES = {
       return {
         step(st, dt) {
           x += (st.x - x) * (1 - Math.exp(-dt * 5));
-          zip = clamp(zip + (Math.abs(st.v) > 60 ? dt * 3 : -dt * 0.6));
+          zip = clamp(zip + (Math.abs(st.v) > 100 ? dt * 3 : -dt * 0.6));
           if (st.rel != null) return;
           const before = Math.floor(turn / 2);
           turn += dt * (dbl ? 2.9 : 1.35 + 0.6 * clamp(st.p) + 0.6 * zip);
@@ -260,18 +266,18 @@ const SCENES = {
 
   // A tug-of-war with the card. He digs in, skids when it's pulled harder, and heaves it down when it eases.
   tug: {
-    scale: 1.75, top: 122, give: 0.72, show: 58, keep: 76, hold: 2.05,
+    top: 200, give: 0.8, show: 58, keep: 76, hold: 2.05,
     make() {
-      let base = -44, slide = 0, heave = 0, puffs = [], next = 0, at = null;
+      let base = -50, slide = 0, heave = 0, puffs = [], next = 0, at = null;
       return {
         step(st, dt) {
           if (st.rel == null) {
             at = null;
-            const want = -48 + 24 * clamp(st.p) + st.x * 0.6, was = base;
+            const want = -54 + 24 * clamp(st.p) + st.x * 0.6, was = base;
             base += (want - base) * (1 - Math.exp(-dt * 5));
             slide = lerp(slide, (base - was) / dt, 0.2);
             heave = osc(st.t, 1.05);
-            st.tug = heave * (st.v < -8 ? 13 : 7) * clamp((st.h - 40) / 25);
+            st.tug = heave * (st.v < -14 ? 13 : 7) * clamp((st.h - 40) / 25);
             next -= dt;
             if (slide > 9 && next <= 0) { next = 0.07; puffs.push({ x: base + 9, y: -1, t: 0 }); }
           } else { st.tug = 0; at ??= base; }
@@ -294,7 +300,7 @@ const SCENES = {
             line(ctx, [base + end[0], end[1]], [base + near[0], near[1]]);
             ctx.beginPath(); ctx.moveTo(base + near[0], near[1]); ctx.quadraticCurveTo(base + near[0] + 1, near[1] + 5, base + near[0] + 5, near[1] + 8); ctx.stroke(); // a short loose end
             ctx.beginPath(); ctx.arc(base + end[0], end[1] + 2.5, 2.4, 0, TAU); ctx.fill();
-            put(ctx, p, base, 0, { eyes: false });
+            put(ctx, p, base, 0);
             return;
           }
           // The rope comes loose: over he goes, sits a second, then gets up and takes a bow.
@@ -306,7 +312,7 @@ const SCENES = {
           ctx.lineWidth = 1.8;
           const rx = (at ?? base) + 16, drop = ease(clamp(t / 0.3));
           ctx.beginPath(); ctx.moveTo(rx, lerp(-34, -1, drop)); ctx.bezierCurveTo(rx + 10, lerp(-44, -7, drop), rx + 20, lerp(-50, 4, drop), rx + 36, lerp(-62, -1, drop)); ctx.stroke();
-          const r = put(ctx, seq(t, [[0, back], [0.2, legsUp], [0.42, sit], [0.95, sit], [1.25, SIDE], [1.4, bow], [1.8, bow], [2.0, SIDE]]), x, 0, { eyes: false });
+          const r = put(ctx, seq(t, [[0, back], [0.2, legsUp], [0.42, sit], [0.95, sit], [1.25, SIDE], [1.4, bow], [1.8, bow], [2.0, SIDE]]), x, 0);
           if (t > 0.38 && t < 0.95) for (let i = 0; i < 3; i++) { // seeing stars
             const a = t * 6 + (i * TAU) / 3;
             mark(ctx, "*", x + r.head[0] + 10 * Math.cos(a), r.head[1] - 7 + 3 * Math.sin(a), 10);
@@ -344,14 +350,14 @@ export function coachEgg(card) {
   let base = "", canvas = null, ctx = null, raf = 0, last = 0, ink = "#111", paper = "#fff";
   let ptr = null, dragging = false, geo = null, def = null, scene = null;
   let lift = 0, liftV = 0, cardX = 0, bump = 0, from = 0, pull = 0;
-  const st = { h: 0, x: 0, v: 0, p: 0, t: 0, rel: null, bump: 0, tug: 0, tilt: 0 };
+  const st = { h: 0, x: 0, v: 0, p: 0, t: 0, rel: null, bump: 0, tug: 0, tilt: 0, need: 0 };
 
   const measure = () => {
     if (!card.style.transform) { const t = getComputedStyle(card).transform; base = t && t !== "none" ? t : ""; }
     const r = card.getBoundingClientRect(), bottom = r.bottom;
     // The floor is where the card's bottom edge rests, so everything starts out hidden behind the card.
     const floor = Math.min(innerHeight - 16, bottom - 5);
-    const s = def.scale * clamp(Math.min(innerHeight / 780, r.width / 340), 0.6, 1.15);
+    const s = clamp(innerHeight / 760, 0.85, 1.25); // the size he is on the Streak card
     geo = { cx: r.left + r.width / 2, bottom, floor, s, gap: bottom - floor, max: def.top * s + bottom - floor };
   };
   const heightOf = (l) => (l - geo.gap) / geo.s;
@@ -383,11 +389,13 @@ export function coachEgg(card) {
         st.rel += dt;
         const t = st.rel;
         if (def.lower) { // he puts it down himself
-          const dip = from - 5 * osc(t, def.hold / 2) * (t < def.hold ? 1 : 0);
-          lift = t < def.hold ? dip : from * (1 - ease(clamp((t - def.hold) / def.lower)));
+          const held = lerp(from, Math.min(from, liftFor(def.keep)), ease(clamp(t / 0.35)));
+          const dip = held - 5 * osc(t, def.hold / 2) * (t < def.hold ? 1 : 0);
+          lift = t < def.hold ? dip : Math.min(from, liftFor(def.keep)) * (1 - ease(clamp((t - def.hold) / def.lower)));
           if (t >= def.hold + def.lower) { lift = 0; st.rel = null; }
         } else {
           lift = lerp(from, Math.min(from, liftFor(def.keep)), ease(clamp(t / 0.5)));
+          lift = Math.max(lift, Math.min(was, liftFor(st.need)));
           if (t >= def.hold) { liftV = 0; st.done = true; }
         }
       } else {
@@ -421,7 +429,7 @@ export function coachEgg(card) {
     ctx.strokeStyle = ctx.fillStyle = ink; ctx.paper = paper; ctx.lineCap = ctx.lineJoin = "round";
     ctx.globalAlpha = 1;
     // A bit of ground to stand on when the card isn't at the bottom of the screen.
-    if (geo.bottom < innerHeight - 24) { ctx.save(); ctx.globalAlpha = 0.4 * clamp(lift / 30); ctx.lineWidth = 1.3; line(ctx, [-85, 1.4], [85, 1.4]); ctx.restore(); }
+    if (geo.bottom < innerHeight - 24) { ctx.save(); ctx.globalAlpha = 0.4 * clamp(lift / 30); ctx.lineWidth = 1.3; line(ctx, [-105, 1.4], [105, 1.4]); ctx.restore(); }
     // He's drawn to where the card really is, with any bump or tug.
     const h = st.h; st.h = heightOf(st.edge); scene.draw(ctx, st); st.h = h;
   }
@@ -452,7 +460,7 @@ export function coachEgg(card) {
         ptr.active = true;
         if (!scene) { // a new pull, a new scene
           def = SCENES[nextScene()]; measure(); scene = def.make();
-          Object.assign(st, { h: 0, x: 0, v: 0, p: 0, t: 0, bump: 0, tug: 0, tilt: 0 });
+          Object.assign(st, { h: 0, x: 0, v: 0, p: 0, t: 0, bump: 0, tug: 0, tilt: 0, need: 0 });
         }
         st.rel = null; st.done = false;
         // Caught on its way down: carry on from where the card is.

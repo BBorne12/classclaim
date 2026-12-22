@@ -3,7 +3,7 @@
 // have booked or taken a class. Never the same one twice in a row, except on a holiday, when the
 // holiday's sign always shows.
 
-import { holidaySigns } from "./holidays.js?v=20261222i";
+import { holidaySigns } from "./holidays.js?v=20261222j";
 
 const TZ = "America/Indiana/Indianapolis";
 const ymd = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
