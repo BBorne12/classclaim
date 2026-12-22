@@ -262,6 +262,8 @@ html.modal-open, html.modal-open body, html.menu-open, html.menu-open body { ove
 /* The stick figure's stage above the AutoBook box: no height until he comes out. */
 .mascot-stage { position: relative; height: 0; transition: height .35s ease; }
 .mascot-stage.open { height: var(--stage); }
+.mascot-stage.on-notice { margin-top: 20px; }
+.mascot-stage.on-notice + .panel-actions { margin-top: 0; }
 .mascot-canvas { position: absolute; bottom: -2px; pointer-events: none; }
 .desc { color: var(--text-2); white-space: pre-line; margin-top: 22px; line-height: 1.6; }
 
