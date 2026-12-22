@@ -32,12 +32,12 @@ function ik(a, t, l1, l2, pref) {
 
 // A pose is where the hip, hands and feet go, and how the torso leans; elbows and knees work themselves out.
 // v: "s" side view, "f" front view (lean then tilts sideways). kp / ep: which way knees / elbows bend.
-const SIDE = { v: "s", hip: [0, HIP], lean: 0.04, fL: [2.5, 0], fR: [-2.5, 0], hL: [3, -25.5], hR: [-2, -25.5] };
-const FRONT = { v: "f", hip: [0, HIP], lean: 0, fL: [-4.5, 0], fR: [4.5, 0], hL: [-7, -26.5], hR: [7, -26.5] };
-const P = (base, o) => ({ ...base, ...o });
+export const SIDE = { v: "s", hip: [0, HIP], lean: 0.04, fL: [2.5, 0], fR: [-2.5, 0], hL: [3, -25.5], hR: [-2, -25.5] };
+export const FRONT = { v: "f", hip: [0, HIP], lean: 0, fL: [-4.5, 0], fR: [4.5, 0], hL: [-7, -26.5], hR: [7, -26.5] };
+export const P = (base, o) => ({ ...base, ...o });
 const KEYS = ["hip", "fL", "fR", "hL", "hR"];
 
-function mix(a, b, t) {
+export function mix(a, b, t) {
   t = clamp(t);
   if (t === 0) return a;
   if (t === 1) return b;
@@ -47,13 +47,13 @@ function mix(a, b, t) {
   o.head = V2(a.head || [0, 0], b.head || [0, 0], t);
   return o;
 }
-function shift(p, dx, dy = 0) {
+export function shift(p, dx, dy = 0) {
   const o = { ...p };
   for (const k of KEYS) o[k] = [p[k][0] + dx, p[k][1] + dy];
   return o;
 }
 // Keyframes: [[time, pose], ...], eased between.
-function seq(t, frames) {
+export function seq(t, frames) {
   if (t <= frames[0][0]) return frames[0][1];
   for (let i = 1; i < frames.length; i++) {
     if (t <= frames[i][0]) {
@@ -64,7 +64,7 @@ function seq(t, frames) {
   return frames[frames.length - 1][1];
 }
 
-function rig(p) {
+export function rig(p) {
   const front = p.v === "f";
   const hip = p.hip, dir = [Math.sin(p.lean || 0), -Math.cos(p.lean || 0)];
   const neck = [hip[0] + dir[0] * B.torso, hip[1] + dir[1] * B.torso];
@@ -79,7 +79,7 @@ function rig(p) {
   return { hip, neck, head, kneeL, footL, kneeR, footR, elbowL, handL, elbowR, handR };
 }
 
-function drawRig(ctx, r, eyes) {
+export function drawRig(ctx, r, eyes) {
   const path = (...pts) => { ctx.moveTo(...pts[0]); for (const q of pts.slice(1)) ctx.lineTo(...q); };
   ctx.lineWidth = 2.7;
   ctx.beginPath();
@@ -186,7 +186,7 @@ function drawPlate(ctx, c) { // a barbell seen end on
 }
 function drawMat(ctx, x0 = -26, x1 = 26) { ctx.lineWidth = 2.2; line(ctx, [x0, -1.1], [x1, -1.1]); }
 function drawStep(ctx) { ctx.lineWidth = 2; ctx.strokeRect(8, -8, 19, 8); }
-function drawChair(ctx, x = -7) {
+export function drawChair(ctx, x = -7) {
   ctx.lineWidth = 2.2;
   line(ctx, [x - 8, -36], [x - 8, 0]);
   line(ctx, [x - 8, -16], [x + 6, -16], [x + 6, 0]);

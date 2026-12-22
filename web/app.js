@@ -1,9 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261222h";
-import { computeBadges } from "./badges.js?v=20261222h";
-import { pickSign } from "./coach-signs.js?v=20261222h";
+import { createBackend } from "./backend.js?v=20261222i";
+import { computeBadges } from "./badges.js?v=20261222i";
+import { pickSign } from "./coach-signs.js?v=20261222i";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -704,7 +704,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261222h";
+const MASCOT_JS = "./mascot.js?v=20261222i";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -1024,6 +1024,13 @@ function CoachLine({ data, onOpen, actions, busy }) {
 // The coach, opened: today's note in full, a heads-up, the class idea, and the member's goals.
 function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
   useModal(onClose);
+  // Easter eggs: pull the card up. Loaded only once the card is open.
+  const card = useRef(null);
+  useEffect(() => {
+    let off = null, gone = false;
+    import("./coach-egg.js?v=20261222i").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
+    return () => { gone = true; off?.(); };
+  }, []);
   const goals = data.profile.coach_goals;
   const [settings, setSettings] = useState(false);
   const [picked, setPicked] = useState(goals ?? []);
@@ -1050,7 +1057,7 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
 
   return html`
     <div class="scrim" onClick=${onClose}></div>
-    <div class="dialog coach-dialog" role="dialog" aria-modal="true" aria-labelledby="coach-title">
+    <div class="dialog coach-dialog" ref=${card} role="dialog" aria-modal="true" aria-labelledby="coach-title">
       <button class="icon-btn dialog-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" /></button>
       <div class="coach-head">
         <span class="coach-badge big" aria-hidden="true"><${Icon} name="sparkle" size=${22} /></span>
@@ -1120,7 +1127,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261222h").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261222i").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
