@@ -14,6 +14,10 @@
 
 export const STREAK_GOAL = 2; // classes in a week to keep the streak going
 
+// Seniors classes are meant for older adults, so no badge may need one. They still count as a class
+// type for anyone who takes them.
+const SENIORS = 14;
+
 const addDays = (ymd, n) => {
   const d = new Date(ymd + "T12:00:00Z");
   d.setUTCDate(d.getUTCDate() + n);
@@ -170,6 +174,7 @@ export function computeBadges(history, { now = new Date(), formats = {}, classDa
   };
 
   const typeIds = Object.keys(formats).map(Number);
+  const mainTypes = typeIds.filter((f) => f !== SENIORS);
   const label = (f) => formats[f]?.label ?? "";
 
   // Each badge: a measure over classes, the targets for each level, and how to describe progress.
@@ -185,11 +190,11 @@ export function computeBadges(history, { now = new Date(), formats = {}, classDa
     { id: "zen", emoji: "🧘", name: "Zen Week", levels: [3], fn: bestWeek((x) => x.f === 2),
       desc: () => "3 mind/body classes in one week", week: (l) => l.filter((x) => x.f === 2).length },
     { id: "rounded", emoji: "🎯", name: "Well Rounded", levels: [3], fn: mostTypesInAWeek,
-      desc: () => "3 different class types in one week", week: (l) => new Set(l.map((x) => x.f).filter((f) => f != null)).size },
-    { id: "spectrum", emoji: "🌈", name: "Full Spectrum", levels: [typeIds.length || 5],
+      desc: () => "3 different class types in one week, like Cardio, Strength and Mind/Body", week: (l) => new Set(l.map((x) => x.f).filter((f) => f != null)).size },
+    { id: "spectrum", emoji: "🌈", name: "Full Spectrum", levels: [mainTypes.length || 4],
       fn: (l) => new Set(l.map((x) => x.f).filter((f) => typeIds.includes(f))).size,
-      desc: () => `Try every class type${typeIds.length ? ` (${typeIds.map(label).join(", ")})` : ""}`, unit: "types",
-      missing: (l) => { const have = new Set(l.map((x) => x.f)); return typeIds.filter((f) => !have.has(f)).map(label); } },
+      desc: (n) => `Try ${n} class types${mainTypes.length ? ` (${mainTypes.map(label).join(", ")})` : ""}`, unit: "types",
+      missing: (l) => { const have = new Set(l.map((x) => x.f)); return mainTypes.filter((f) => !have.has(f)).map(label); } },
     { id: "faces", emoji: "👋", name: "New Faces", levels: [3, 5, 10], fn: distinct((x) => x.i?.trim()),
       desc: (n) => `Classes with ${n} different instructors`, unit: "instructors" },
     { id: "explorer", emoji: "🧭", name: "Something New", levels: [5, 10, 20], fn: distinct((x) => x.n.trim().toLowerCase()),
@@ -222,7 +227,8 @@ export function computeBadges(history, { now = new Date(), formats = {}, classDa
     }
     if (b.missing && next != null) {
       const miss = b.missing(items);
-      if (miss.length) progress.text += ` · still to try: ${miss.join(", ")}`;
+      const left = next - value; // fewer than what's missing when a Seniors class filled one of the spots
+      if (miss.length) progress.text += left < miss.length ? ` · ${left} more from: ${miss.join(", ")}` : ` · still to try: ${miss.join(", ")}`;
     }
     return {
       id: b.id, emoji: b.emoji, name: b.name,

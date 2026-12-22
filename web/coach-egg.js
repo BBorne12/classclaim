@@ -5,7 +5,7 @@
 // Let go and he gets a moment to finish before the card comes down (on phones it covers the whole width).
 // (The Streak card has its own: stickman.js.)
 
-import { FRONT, SIDE, P, mix, shift, seq, rig, drawRig, drawChair } from "./mascot.js?v=20261222k";
+import { FRONT, SIDE, P, mix, shift, seq, rig, drawRig, drawChair } from "./mascot.js?v=20261222l";
 
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;

@@ -622,6 +622,7 @@ async function streakTest(me: Profile & { is_admin?: boolean }) {
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
 const COACH_MODEL = "claude-haiku-5-5";
 const FORMAT_NAMES: Record<number, string> = { 1: "cardio", 2: "mind/body", 4: "strength", 10: "aqua", 14: "seniors" };
+const SENIORS = 14; // classes meant for older adults: only brought up with members who already take them
 const SUGGEST_EVERY_DAYS = 6; // a class suggestion at most about once a week
 
 const COACH_SYSTEM = `You are the coach in ClassClaim, an app that books group fitness classes at the Monon Community Center (Carmel, Indiana) for its members. Each day you write one short, personal line that sits at the top of the member's "My classes" page and in their morning email.
@@ -644,6 +645,7 @@ Rules:
 - Only mention classes that are in the schedule list or their own classes. Never write the #numbers in your text; they are only for the _slot fields.
 - "Now" tells you the day and time. Name other days by weekday.
 - Be fair to other members: suggest only classes with open spots, never a full class or its waitlist.
+- Seniors classes are meant for older adults. Unless you're told the member takes them, never suggest or mention one, not even for a badge, a streak or as an alternative. Never comment on anyone's age.
 - No medical, injury, diet, weight or body comments.
 - Use their first name at most once, and not every day.
 - Don't repeat yourself: you're shown your last few lines to them. Pick a different angle and different opening words.
@@ -763,6 +765,10 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
   const close = badges.filter((b) => b.progress && b.progress.need - b.progress.have <= Math.max(1, Math.ceil(b.progress.need * 0.3)))
     .sort((a, b) => (a.progress!.need - a.progress!.have) - (b.progress!.need - b.progress!.have)).slice(0, 4);
 
+  // Seniors classes only come up for members who have taken one or have one coming up.
+  const takesSeniors = upcoming.some((r) => r.cls!.format === SENIORS)
+    || ((history ?? []) as { f: number | null; st: string }[]).some((h) => h.f === SENIORS && h.st !== "cancelled");
+
   // A suggestion is allowed about once a week.
   const suggestOk = !prev?.last_suggested_at || ctx.now.getTime() - new Date(prev.last_suggested_at).getTime() > SUGGEST_EVERY_DAYS * 86400e3;
   const recent = ((prev?.recent_lines ?? []) as string[]).slice(0, 5);
@@ -798,6 +804,7 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
     `Now: ${coachWhen(nowIso)}`,
     `Your last lines to them, newest first (don't repeat these angles or openings):\n${recent.map((l) => `- ${l}`).join("\n") || "- none yet"}`,
     ...(recap ? [`It's Sunday. Last week (${recap.label}): ${recap.count} class${recap.count === 1 ? "" : "es"}${recap.names.length ? ` (${recap.names.join(", ")})` : ""}; streak now ${recap.streak} week${recap.streak === 1 ? "" : "s"}; badges earned: ${recap.badges.join(", ") || "none"}.`] : []),
+    `Takes seniors classes: ${takesSeniors ? "yes" : "no, so never suggest or mention one"}`,
     `Goals they picked: ${(p.coach_goals ?? []).join(", ") || "not given"}`,
     `Streak: ${streak.current} week${streak.current === 1 ? "" : "s"} in a row (best ever ${streak.best}). Goal is ${streak.goal} classes a week. This week so far: ${streak.thisWeek} done, ${streak.plannedThisWeek} more booked${streak.safe ? " (this week already counts)" : ""}.`,
     `Total classes taken: ${(history ?? []).filter((h: { st: string; s: string }) => h.st === "booked" && new Date(h.s) <= ctx.now).length}`,
@@ -861,9 +868,10 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
     heads_up: clip(o.heads_up, 240), heads_up_slot: slot(o.heads_up_slot),
     suggestion: null, suggestion_slot: null,
   };
-  // Suggestions only when allowed, only for a real class, and never one they hid.
+  // Suggestions only when allowed, only for a real class, never one they hid, and seniors classes only for those who take them.
   const sid = slot(o.suggestion_slot);
-  if (suggestOk && clip(o.suggestion, 240) && sid != null && !skipped(ctx.byId.get(sid)!)) {
+  if (suggestOk && clip(o.suggestion, 240) && sid != null && !skipped(ctx.byId.get(sid)!)
+    && (takesSeniors || ctx.byId.get(sid)!.format !== SENIORS)) {
     out.suggestion = clip(o.suggestion, 240); out.suggestion_slot = sid;
   }
   const { error: saveErr } = await db.from("coach_notes").upsert({
