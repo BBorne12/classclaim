@@ -82,18 +82,20 @@ export function rig(p) {
 export function drawRig(ctx, r, eyes) {
   const path = (...pts) => { ctx.moveTo(...pts[0]); for (const q of pts.slice(1)) ctx.lineTo(...q); };
   ctx.lineWidth = 2.7;
+  // The head is see-through: just an outline. Arms raised beside it stop at its edge.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(-1e4, -1e4, 2e4, 2e4);
+  ctx.arc(r.head[0], r.head[1], B.head, 0, TAU);
+  ctx.clip("evenodd");
   ctx.beginPath();
   path(r.footR, r.kneeR, r.hip, r.kneeL, r.footL);
   path(r.hip, r.neck);
   path(r.handR, r.elbowR, r.neck, r.elbowL, r.handL);
   ctx.stroke();
-  // The head is filled with the page color, so arms raised beside it pass behind it.
+  ctx.restore();
   ctx.beginPath();
   ctx.arc(r.head[0], r.head[1], B.head, 0, TAU);
-  const ink = ctx.fillStyle;
-  ctx.fillStyle = ctx.paper || "#fff";
-  ctx.fill();
-  ctx.fillStyle = ink;
   ctx.stroke();
   if (eyes) {
     ctx.beginPath();
