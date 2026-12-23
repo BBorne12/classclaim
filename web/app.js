@@ -1,9 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261222l";
-import { computeBadges } from "./badges.js?v=20261222l";
-import { pickSign } from "./coach-signs.js?v=20261222l";
+import { createBackend } from "./backend.js?v=20261223a";
+import { computeBadges } from "./badges.js?v=20261223a";
+import { pickSign } from "./coach-signs.js?v=20261223a";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -704,7 +704,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261222l";
+const MASCOT_JS = "./mascot.js?v=20261223a";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -1028,7 +1028,7 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./coach-egg.js?v=20261222l").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
+    import("./coach-egg.js?v=20261223a").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const goals = data.profile.coach_goals;
@@ -1127,7 +1127,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261222l").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261223a").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -2139,10 +2139,15 @@ function EmailAction({ backend, token, signedIn }) {
 // ---------------------------------------------------------------------------
 // How it works & privacy: public, for members, newcomers and Monon staff alike.
 
+// The way out of the guide and privacy pages. For visitors it stays on screen, so however far they've
+// read, the next step (the email box on the welcome screen) is one tap away.
+const PageExit = ({ signedIn }) => signedIn
+  ? html`<a class="btn btn-ghost btn-block" href="#/schedule">Back to ClassClaim</a>`
+  : html`<div class="page-start"><a class="btn btn-primary btn-block" href="#/">Start with your email</a></div>`;
+
 function AboutPage({ signedIn }) {
   const limit = CFG.weeklyLimit || 6;
   const approval = useApproval();
-  const back = signedIn ? "#/schedule" : location.pathname;
   return html`<div class="auth about"><div class="auth-card about-card">
     <div class="brand brand-lg"><span class="logo">${logo}</span>${CFG.appName || "ClassClaim"}</div>
     <h1>How it works & privacy</h1>
@@ -2179,7 +2184,7 @@ function AboutPage({ signedIn }) {
     <h2>Who runs it</h2>
     <p>ClassClaim is run independently by a Monon Center member${CFG.contactEmail ? html`. Questions or concerns: <a href=${"mailto:" + CFG.contactEmail}>${CFG.contactEmail}</a>` : ""}.</p>
     <p class="fine">${DISCLAIMER}</p>
-    <a class="btn btn-ghost btn-block" href=${back}>${signedIn ? "Back to ClassClaim" : "Back"}</a>
+    <${PageExit} signedIn=${signedIn} />
   </div></div>`;
 }
 
@@ -2229,7 +2234,6 @@ const gShots = (...shots) => html`<div class="guide-shots">${shots}</div>`;
 const gWhen = (rows) => html`<dl class="guide-when">${rows.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`;
 
 function GuidePage({ which, signedIn }) {
-  const back = signedIn ? "#/schedule" : location.pathname;
   const tab = (id, label) => html`<a class=${"seg-btn" + (which === id ? " on" : "")} href=${"#/about/" + id} aria-current=${which === id ? "page" : null}>${label}</a>`;
   useEffect(() => { scrollTo(0, 0); }, [which]);
   return html`<div class="auth about"><div class="auth-card about-card guide">
@@ -2237,7 +2241,7 @@ function GuidePage({ which, signedIn }) {
     <nav class="guide-tabs" aria-label="Guides">${tab("members", "For members")}${tab("admins", "For administrators")}</nav>
     ${which === "admins" ? html`<${AdminGuide} />` : html`<${MemberGuide} />`}
     <p class="fine guide-foot">${DISCLAIMER} <a href="#/about">Privacy details</a></p>
-    <a class="btn btn-ghost btn-block" href=${back}>${signedIn ? "Back to ClassClaim" : "Back"}</a>
+    <${PageExit} signedIn=${signedIn} />
   </div></div>`;
 }
 
@@ -2390,6 +2394,10 @@ function AuthScreen({ backend }) {
   const [state, setState] = useState({ step: "form" });
   const demoUrl = location.pathname + "?demo";
   const [ask, setAsk] = useState(false);
+  const approval = useApproval();
+  // On a computer, put the cursor in the email box. Not on phones, where the keyboard would cover the page.
+  const emailBox = useRef(null);
+  useEffect(() => { if (matchMedia("(hover: hover) and (pointer: fine)").matches) emailBox.current?.focus({ preventScroll: true }); }, []);
   const submit = async (e) => {
     e.preventDefault();
     setState({ step: "busy" });
@@ -2448,11 +2456,12 @@ function AuthScreen({ backend }) {
       ${again}`;
   } else {
     body = html`
-      <h1>Welcome</h1>
-      <p>ClassClaim books Monon Community Center fitness classes for you, the moment booking opens.</p>
-      <form onSubmit=${submit} class="form">
+      <p class="auth-what">ClassClaim books Monon Community Center group fitness classes for you, the moment booking opens.</p>
+      <h1>Start with your email</h1>
+      <p>New here or coming back, just enter your email. ${approval ? "There's no password to make." : "We'll send you a 6-digit code to sign in, so there's no password to make."}</p>
+      <form onSubmit=${submit} class="form auth-start">
         <label>Your email
-          <input type="email" required autocomplete="email" placeholder="you@example.com" value=${email} onInput=${(e) => setEmail(e.target.value)} /></label>
+          <input ref=${emailBox} type="email" required autocomplete="email" placeholder="you@example.com" value=${email} onInput=${(e) => setEmail(e.target.value)} /></label>
         ${useName ? html`
           <label>Monon schedule username
             <input type="text" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username"
@@ -2462,16 +2471,15 @@ function AuthScreen({ backend }) {
           <p class="fine">Use the <b>exact same email</b> you use to sign up for classes at the Monon Center.${" "}<button type="button" class="inline-link" onClick=${() => setUseName(true)}>I use a username</button></p>`}
         ${state.error && html`<div class="form-error">${state.error}</div>`}
         <button class="btn btn-primary btn-block" disabled=${state.step === "busy"}>
-          ${state.step === "busy" ? "Checking…" : "Continue"}</button>
+          ${state.step === "busy" ? "Checking…" : approval ? "Continue" : "Email me a code"}</button>
       </form>
       <div class="auth-learn">
-        <h2>New to ClassClaim?</h2>
-        <div class="about-choices">
-          ${guideChoice("#/about/members", "user", "For Monon Center members", "Booking, reminders, your coach and badges")}
-          ${guideChoice("#/about/admins", "chart", "For Monon Center administrators", "Fair-use guardrails, admin tools and class insights")}
-        </div>
+        <h2>Want to look around first?</h2>
+        <a href="#/about/members"><${Icon} name="info" size=${16} />What ClassClaim does</a>
+        <a href=${demoUrl}><${Icon} name="bolt" size=${16} />Try the demo</a>
+        <a href="#/about/admins"><${Icon} name="chart" size=${16} />For Monon Center administrators</a>
       </div>
-      <div class="auth-links"><a href=${demoUrl}><${Icon} name="bolt" size=${15} />Try the demo</a><a href="#/about"><${Icon} name="info" size=${15} />Privacy</a><button type="button" class="linkish auth-link" onClick=${() => setAsk(true)}><${Icon} name="chat" size=${15} />Questions?</button></div>`;
+      <div class="auth-links"><a href="#/about"><${Icon} name="info" size=${15} />Privacy</a><button type="button" class="linkish auth-link" onClick=${() => setAsk(true)}><${Icon} name="chat" size=${15} />Questions?</button></div>`;
   }
   return html`
     <div class="auth">
