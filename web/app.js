@@ -1,9 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261223b";
-import { computeBadges } from "./badges.js?v=20261223b";
-import { pickSign } from "./coach-signs.js?v=20261223b";
+import { createBackend } from "./backend.js?v=20261223c";
+import { computeBadges } from "./badges.js?v=20261223c";
+import { pickSign } from "./coach-signs.js?v=20261223c";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -704,7 +704,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261223b";
+const MASCOT_JS = "./mascot.js?v=20261223c";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -1028,7 +1028,7 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./coach-egg.js?v=20261223b").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
+    import("./coach-egg.js?v=20261223c").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const goals = data.profile.coach_goals;
@@ -1127,7 +1127,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261223b").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261223c").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -2652,12 +2652,31 @@ function App({ backend }) {
     backend.link().then(() => { setLinking(null); reload(); }).catch((e) => setLinking({ state: "error", message: e.message }));
   }, [raw]);
 
+  // Admins can triple-tap the logo to see the app as a regular member, and again to go back.
+  // Only what's shown on this device changes: the account is still an admin.
+  const [memberView, setMemberView] = useState(() => { try { return localStorage.getItem("cc.memberView") || ""; } catch { return ""; } });
+  const logoTaps = useRef([]);
+  const logoTap = () => {
+    if (!raw?.profile.is_admin) return;
+    const t = Date.now();
+    logoTaps.current = [...logoTaps.current.filter((x) => t - x < 900), t];
+    if (logoTaps.current.length < 3) return;
+    logoTaps.current = [];
+    const next = memberView === raw.profile.id ? "" : raw.profile.id;
+    try { next ? localStorage.setItem("cc.memberView", next) : localStorage.removeItem("cc.memberView"); } catch { /* private mode */ }
+    setMemberView(next);
+    toast(next ? "Member view: this is what members see. Triple-tap the logo to go back." : "Admin view is back on.", "good");
+  };
+
   const data = useMemo(() => {
     if (!raw) return null;
+    const asMember = !!raw.profile.is_admin && memberView === raw.profile.id;
     const classBySlot = new Map(raw.classes.map((c) => [c.slot_id, c]));
     const requests = raw.requests.map((r) => ({ ...r, cls: classBySlot.get(r.slot_id) }));
     return {
       ...raw,
+      profile: asMember ? { ...raw.profile, is_admin: false, trusted: false } : raw.profile,
+      asMember,
       requests,
       classBySlot,
       reqBySlot: new Map(requests.map((r) => [r.slot_id, r])),
@@ -2672,7 +2691,7 @@ function App({ backend }) {
       limitByKey: new Map((raw.limits ?? []).map((l) => [ruleKey(l.n, l.w, l.t), l])),
       badges: computeBadges(raw.history ?? [], { now: new Date(), formats: FORMATS, classDays: raw.classDays }),
     };
-  }, [raw]);
+  }, [raw, memberView]);
 
   // Suggest notifications a couple of seconds after the app opens, when nothing else is on screen.
   useEffect(() => {
@@ -2702,14 +2721,24 @@ function App({ backend }) {
     }
   };
 
+  // The server doesn't limit admins, so member view applies the weekly limits here (same rules and
+  // wording as on_rule_limit in 0026_free_autobooks.sql).
+  const memberLimit = (name, weekday, t) => {
+    if (!data.asMember) return;
+    const use = quotaUse(data);
+    if (use.all >= use.total) throw new Error(`You can have up to ${use.total} weekly classes on AutoBook in all. Turn one off or remove it first.`);
+    if (use.used >= use.lim && countsToward(data, name, weekday, t) !== false) {
+      throw new Error(`This class counts toward your limit of ${use.lim} weekly AutoBook classes, and you've used them all. Turn one off first, or choose a class that rarely fills: those don't count.`);
+    }
+  };
   const actions = {
     request: (c, jw) => run(() => backend.requestClass(c.slot_id, jw), (r) =>
       r.status === "booked" ? `Booked ${c.name}!` : r.status === "waitlisted" ? `You're on the waitlist for ${c.name}.`
         : r.status === "scheduled" ? `We'll book ${c.name} when it opens.` : r.message || `Status: ${r.status}`),
     cancel: (c) => run(() => backend.cancelClass(c.slot_id), (r) => r.status === "skipped" ? "AutoBook turned off for this class." : `Cancelled ${c.name}.`),
-    addRule: (c) => run(() => backend.addRule({ class_name: c.name, weekday: c.weekday, local_time: c.local_time, join_waitlist: true }),
+    addRule: (c) => run(() => { memberLimit(c.name, c.weekday, c.local_time); return backend.addRule({ class_name: c.name, weekday: c.weekday, local_time: c.local_time, join_waitlist: true }); },
       `${c.name} will be booked every ${DAYS[c.weekday]}.`),
-    updateRule: (r, patch) => run(() => backend.updateRule(r.id, patch), patch.active === false ? "Paused." : "Resumed."),
+    updateRule: (r, patch) => run(() => { if (patch.active && !r.active) memberLimit(r.class_name, r.weekday, r.local_time); return backend.updateRule(r.id, patch); }, patch.active === false ? "Paused." : "Resumed."),
     deleteRule: (r) => run(() => backend.deleteRule(r.id), "Taken off AutoBook."),
     addReminder: (c) => run(() => backend.addReminder(c.slot_id), `We'll remind you when booking opens for ${c.name}.`),
     cancelReminder: (x, c) => run(() => backend.cancelReminder(x.id), `Reminder for ${c.name} cancelled.`),
@@ -2756,7 +2785,7 @@ function App({ backend }) {
   return html`
     ${backend.mode === "demo" && html`<div class="demo-bar">Demo: real schedule, pretend bookings. Nothing is sent to the class site. <a href=${location.pathname}>Exit demo</a></div>`}
     <header class="top">
-      <a class="brand" href="#/schedule"><span class="logo">${logo}</span><span>${CFG.appName || "ClassClaim"}</span></a>
+      <a class="brand" href="#/schedule" onClick=${logoTap}><span class="logo">${logo}</span><span>${CFG.appName || "ClassClaim"}</span></a>
       <nav class="tabs" aria-label="Main">
         ${tabs.map(([k, label, icon]) => html`<a href=${"#/" + k} class=${tabOn(k) ? "on" : ""} aria-current=${page === k ? "page" : null} onClick=${() => tabTap(k)}><span class="tab-icon" aria-hidden="true"><${Icon} name=${icon} size=${23} /></span><span>${label}</span>${k === "plan" && myCount > 0 && html`<span class="count">${myCount}</span>`}${k === "requests" && pendingCount > 0 && html`<span class="count count-alert">${pendingCount}</span>`}</a>`)}
       </nav>

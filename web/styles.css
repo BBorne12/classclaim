@@ -106,6 +106,8 @@ h2 { font-size: 1.0625rem; }
 .tabs::-webkit-scrollbar { display: none; }
 /* The brand and the right-hand buttons never shrink: if space runs out, the tab row scrolls rather than pushing the account circle off screen */
 .brand, .top-right { flex: none; }
+/* Three quick taps on the logo switch an admin's view: no double-tap zoom or text selection */
+.top .brand { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
 .tabs a {
   display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 8px;
   color: var(--text-2); font-weight: 600;
