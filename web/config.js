@@ -14,7 +14,7 @@ window.CLASSCLAIM_CONFIG = {
   // Shown on the "How it works & privacy" page. Leave empty to hide (needs a real inbox).
   contactEmail: "hello@classclaim.cc",
   // Most weekly auto-books one member can have (must match weekly_limit() in the database).
-  weeklyLimit: 6,
+  weeklyLimit: 4,
   // Most in all, including classes that rarely fill and don't count toward the limit above
   // (must match app_settings.total_limit).
   totalLimit: 15,

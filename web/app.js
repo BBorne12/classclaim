@@ -1,9 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261223a";
-import { computeBadges } from "./badges.js?v=20261223a";
-import { pickSign } from "./coach-signs.js?v=20261223a";
+import { createBackend } from "./backend.js?v=20261223b";
+import { computeBadges } from "./badges.js?v=20261223b";
+import { pickSign } from "./coach-signs.js?v=20261223b";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -687,7 +687,7 @@ const quotaWhy = (x, popular) => popular ? "it's a popular class"
 function quotaNote(data, c, popular) {
   if (!data.quotaByKey || !isCapped(data)) return "";
   const x = data.quotaByKey.get(ruleKey(c.name, c.weekday, c.local_time));
-  const lim = data.settings?.weekly_limit ?? CFG.weeklyLimit ?? 6;
+  const lim = data.settings?.weekly_limit ?? CFG.weeklyLimit ?? 4;
   if (x && !x.counts) return `Rarely fills, so it doesn't count toward your ${lim}.`;
   const why = quotaWhy(x, popular);
   return `Uses 1 of your ${lim}${why ? `: ${why}` : ""}.`;
@@ -696,7 +696,7 @@ function quotaNote(data, c, popular) {
 function quotaUse(data) {
   const on = data.rules.filter((r) => r.active);
   const free = on.filter((r) => countsToward(data, r.class_name, r.weekday, r.local_time) === false).length;
-  return { used: on.length - free, free, all: on.length, lim: data.settings?.weekly_limit ?? CFG.weeklyLimit ?? 6,
+  return { used: on.length - free, free, all: on.length, lim: data.settings?.weekly_limit ?? CFG.weeklyLimit ?? 4,
     total: data.settings?.total_limit ?? CFG.totalLimit ?? 15 };
 }
 const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, plus ${free} that ${free === 1 ? "doesn't" : "don't"} count` : ""}`;
@@ -704,7 +704,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261223a";
+const MASCOT_JS = "./mascot.js?v=20261223b";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -1028,7 +1028,7 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./coach-egg.js?v=20261223a").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
+    import("./coach-egg.js?v=20261223b").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const goals = data.profile.coach_goals;
@@ -1127,7 +1127,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261223a").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261223b").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -2146,7 +2146,7 @@ const PageExit = ({ signedIn }) => signedIn
   : html`<div class="page-start"><a class="btn btn-primary btn-block" href="#/">Start with your email</a></div>`;
 
 function AboutPage({ signedIn }) {
-  const limit = CFG.weeklyLimit || 6;
+  const limit = CFG.weeklyLimit || 4;
   const approval = useApproval();
   return html`<div class="auth about"><div class="auth-card about-card">
     <div class="brand brand-lg"><span class="logo">${logo}</span>${CFG.appName || "ClassClaim"}</div>
@@ -2246,7 +2246,7 @@ function GuidePage({ which, signedIn }) {
 }
 
 function MemberGuide() {
-  const limit = CFG.weeklyLimit || 6;
+  const limit = CFG.weeklyLimit || 4;
   const approval = useApproval();
   return html`
     <p class="guide-eyebrow">For Monon Community Center members</p>
@@ -2311,7 +2311,7 @@ function MemberGuide() {
 }
 
 function AdminGuide() {
-  const limit = CFG.weeklyLimit || 6;
+  const limit = CFG.weeklyLimit || 4;
   const approval = useApproval();
   return html`
     <p class="guide-eyebrow">For Monon Community Center staff and administrators</p>

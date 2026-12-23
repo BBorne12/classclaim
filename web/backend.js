@@ -429,7 +429,7 @@ function createDemoBackend() {
     },
     async addRule(rule) {
       if (!data.profile.is_admin) {
-        const on = data.rules.filter((r) => r.active), most = settingsNow().weekly_limit ?? 6, all = settingsNow().total_limit ?? 15;
+        const on = data.rules.filter((r) => r.active), most = settingsNow().weekly_limit ?? 4, all = settingsNow().total_limit ?? 15;
         if (on.length >= all) throw new Error(`You can have up to ${all} weekly classes on AutoBook in all. Turn one off or remove it first.`);
         if (demoCounts(rule) && on.filter(demoCounts).length >= most) {
           throw new Error(`This class counts toward your limit of ${most} weekly AutoBook classes, and you've used them all. Turn one off first, or choose a class that rarely fills: those don't count.`);
@@ -525,7 +525,7 @@ function createDemoBackend() {
     async adminLimits() {
       await ensure();
       const sug = data.classes.find((c) => !c.removed_at && c.capacity >= 20 && !limitFor(c.name, c.weekday, c.local_time) && c.booked >= c.capacity);
-      return { share: settingsNow().popular_share ?? 50, weekly_limit: settingsNow().weekly_limit ?? 6,
+      return { share: settingsNow().popular_share ?? 50, weekly_limit: settingsNow().weekly_limit ?? 4,
         total_limit: settingsNow().total_limit ?? 15, quotas: quotaList(),
         limited: data.limited.map((l) => { const x = limitStatus(l); return { n: l.n, w: l.w, t: l.t, room: x.room, line: x.line }; }),
         suggested: sug ? [{ n: sug.name, w: sug.weekday, t: sug.local_time, cap: sug.capacity, measured: 2, fast: 1, med: 50 }] : [] };
