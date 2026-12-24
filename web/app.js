@@ -1,9 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261223c";
-import { computeBadges } from "./badges.js?v=20261223c";
-import { pickSign } from "./coach-signs.js?v=20261223c";
+import { createBackend } from "./backend.js?v=20261224a";
+import { computeBadges } from "./badges.js?v=20261224a";
+import { pickSign } from "./coach-signs.js?v=20261224a";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -61,6 +61,18 @@ function ago(iso) {
 const ruleKey = (name, weekday, t) => `${name.trim().toLowerCase()}|${weekday}|${t}`;
 const fmtInfo = (f) => FORMATS[f] || { label: "Other", color: "#8b8d98" };
 
+// How a past or finished request reads in lists: which label, and the line under it.
+function reqLabel(r, cls, now) {
+  // The class itself was taken off the schedule; the member didn't give up their spot.
+  if (cls?.removed_at && ["booked", "waitlisted", "cancelled"].includes(r.status) && !byMember(r)) return "class_removed";
+  if (cls && new Date(cls.starts_at) <= now && ["booked", "waitlisted"].includes(r.status)) return "past_" + r.status;
+  return r.status === "cancelled" && byMember(r) && /_waitlist$/.test(r.cancelled_via || "") ? "left_waitlist" : r.status;
+}
+// The server keeps this exact message (the admin counts look for it), so it's reworded here.
+const byMember = (r) => r.status === "cancelled" && r.message === "Cancelled from ClassClaim.";
+const reqNote = (r, label) => label === "class_removed" ? "This class was removed from the schedule."
+  : byMember(r) ? (label === "left_waitlist" ? "You left the waitlist." : "You gave up your spot.") : r.message || "";
+
 // What a class looks like to this member right now.
 function classState(c, req, now) {
   if (c.removed_at) return "removed";
@@ -78,7 +90,9 @@ const STATUS = {
   scheduled: { label: "AutoBook", tone: "info", icon: "bolt" },
   in_progress: { label: "Booking…", tone: "info", icon: "bolt" },
   failed: { label: "Failed", tone: "bad", icon: "x" },
-  cancelled: { label: "Cancelled", tone: "muted", icon: "x" },
+  // "Cancelled" is only ever said of a class itself; a member giving up their spot is "unbooked".
+  cancelled: { label: "Unbooked", tone: "muted", icon: "x" },
+  left_waitlist: { label: "Left waitlist", tone: "muted", icon: "x" },
   skipped: { label: "Skipped", tone: "muted", icon: "skip" },
   class_removed: { label: "Class removed", tone: "bad", icon: "x" },
   removed: { label: "Removed", tone: "bad", icon: "x" },
@@ -704,7 +718,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261223c";
+const MASCOT_JS = "./mascot.js?v=20261224a";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -830,8 +844,8 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
         <span>${req?.message || ""}</span>
         ${state === "waitlisted" && data.aheadBySlot.has(c.slot_id) && html`<span class="fine">${aheadText(data.aheadBySlot.get(c.slot_id))}${c.waitlist ? ` ${c.waitlist} waiting in total.` : ""}${" People who joined on the class site directly aren't counted."}</span>`}
       </div>
-      <button class="btn btn-danger" disabled=${busy} onClick=${() => confirm(`Cancel your spot in ${c.name}?`) && actions.cancel(c)}>
-        ${state === "booked" ? "Cancel my spot" : "Leave the waitlist"}</button>`;
+      <button class="btn btn-danger" disabled=${busy} onClick=${() => confirm(state === "booked" ? `Give up your spot in ${c.name}?` : `Leave the waitlist for ${c.name}?`) && actions.cancel(c)}>
+        ${state === "booked" ? "Unbook me" : "Leave the waitlist"}</button>`;
   } else if (state === "scheduled") {
     action = html`
       <div class="status-box info"><b>AutoBook is on.</b><span>We'll book this the moment it opens: ${opens}.</span>
@@ -843,7 +857,7 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
     const isOpen = state !== "not_open";
     action = html`
       ${req && ["failed", "cancelled", "skipped", "class_removed"].includes(req.status) && html`
-        <div class="status-box ${req.status === "failed" ? "bad" : "muted"}"><b>${STATUS[req.status].label}</b><span>${req.message || ""}</span></div>`}
+        <div class="status-box ${req.status === "failed" ? "bad" : "muted"}"><b>${STATUS[reqLabel(req, c, now)].label}</b><span>${reqNote(req, reqLabel(req, c, now))}</span></div>`}
       ${!isOpen && remind && html`<div class="status-box info"><b>Reminder set.</b><span>We'll notify you the moment booking opens (${opens}) with a button to book.</span></div>`}
       ${oneOffFull ? html`
         <div class="status-box muted"><b>AutoBook spots for this date are taken.</b>
@@ -855,7 +869,7 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
       ${state !== "full" && !oneOffFull && html`<label class="check"><input type="checkbox" checked=${waitlist} onChange=${(e) => setWaitlist(e.target.checked)} />
         If it's full, put me on the waitlist</label>`}
       ${!isOpen && (remind
-        ? html`<button class="btn btn-ghost" disabled=${busy} onClick=${() => actions.cancelReminder(remind, c)}>Cancel the reminder</button>`
+        ? html`<button class="btn btn-ghost" disabled=${busy} onClick=${() => actions.cancelReminder(remind, c)}>Turn off the reminder</button>`
         : html`<button class="btn btn-ghost" disabled=${busy} onClick=${() => actions.addReminder(c)}><${Icon} name="bell" />Just remind me when it opens</button>`)}`;
   } else if (state === "removed") {
     const started = new Date(c.starts_at) <= now;
@@ -1028,7 +1042,7 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./coach-egg.js?v=20261223c").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
+    import("./coach-egg.js?v=20261224a").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const goals = data.profile.coach_goals;
@@ -1127,7 +1141,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261223c").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261224a").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -1272,7 +1286,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
   // AutoBook bookings still waiting for booking to open.
   const autoUpcoming = coming.filter((r) => !r.isReminder && r.status === "scheduled").length;
   const last = history[0];
-  const lastStatus = last && (new Date(last.cls.starts_at) <= now && ["booked", "waitlisted"].includes(last.status) ? "past_" + last.status : last.status);
+  const lastStatus = last && reqLabel(last, last.cls, now);
 
   const offers = data.limits.filter((l) => l.mine?.expires_at && new Date(l.mine.expires_at) > now);
 
@@ -1398,8 +1412,8 @@ function PlanView({ data, now, onOpen, actions, busy }) {
           ${history.map((r) => html`
             <li key=${r.id} onClick=${() => see(r.slot_id)} style=${{ "--fc": fmtInfo(r.cls.format).color }}>
               <div class="list-when"><b>${fDay.format(new Date(r.cls.starts_at))}</b><span>${time(r.cls.starts_at)}</span></div>
-              <div class="list-main"><b>${r.cls.name}</b>${r.message && html`<span>${r.message}</span>`}</div>
-              <div class="list-status"><${Pill} status=${new Date(r.cls.starts_at) <= now && ["booked", "waitlisted"].includes(r.status) ? "past_" + r.status : r.status} /></div>
+              <div class="list-main"><b>${r.cls.name}</b>${reqNote(r, reqLabel(r, r.cls, now)) && html`<span>${reqNote(r, reqLabel(r, r.cls, now))}</span>`}</div>
+              <div class="list-status"><${Pill} status=${reqLabel(r, r.cls, now)} /></div>
             </li>`)}
         </ul>
       </div>
@@ -2110,8 +2124,9 @@ function EmailAction({ backend, token, signedIn }) {
       ? html`<div class="auth-icon good"><${Icon} name="check" size=${26} /></div><h1>Emails stopped</h1>
           <p>You won't get the ${i.action === "stop" ? "evening" : "morning"} summary anymore. You can turn it back on any time from the menu in ClassClaim.</p>${home}`
       : html`<div class="auth-icon good"><${Icon} name="check" size=${26} /></div>
-          <h1>${state.result?.status === "skipped" ? "Skipped" : "Spot released"}</h1>
+          <h1>${state.result?.status === "skipped" ? "Skipped" : i.status === "waitlisted" ? "You're off the waitlist" : "You're unbooked"}</h1>
           <p>${state.result?.status === "skipped" ? html`ClassClaim won't book <b>${i.name}</b> on ${i.when}.`
+            : i.status === "waitlisted" ? html`You've left the waitlist for <b>${i.name}</b> on ${i.when}.`
             : html`You're no longer signed up for <b>${i.name}</b> on ${i.when}. Thanks for freeing up the spot!`}</p>${home}`;
   } else if (i.action === "stop" || i.action === "stop_morning") {
     const which = i.action === "stop" ? "evening" : "morning";
@@ -2126,10 +2141,10 @@ function EmailAction({ backend, token, signedIn }) {
     body = html`<h1>${auto ? "Skip this class?" : "Can't make it?"}</h1>
       <p><b>${i.name}</b><br />${i.when}${i.instructor ? html` · ${i.instructor}` : ""}</p>
       ${gone ? html`<p>You're not signed up for this class anymore.</p>` : html`
-        <p>${auto ? "ClassClaim won't try to book it." : i.status === "waitlisted" ? "This takes you off the waitlist." : "This cancels your spot so someone else can have it."}</p>
+        <p>${auto ? "ClassClaim won't try to book it." : i.status === "waitlisted" ? "This takes you off the waitlist." : "This gives up your spot so someone else can have it."}</p>
         ${state.error && html`<div class="form-error">${state.error}</div>`}
         <button class="btn btn-danger btn-block" disabled=${state.step === "busy"} onClick=${confirmIt}>
-          ${state.step === "busy" ? "One moment…" : auto ? "Skip it" : i.status === "waitlisted" ? "Leave the waitlist" : "Cancel my spot"}</button>`}
+          ${state.step === "busy" ? "One moment…" : auto ? "Skip it" : i.status === "waitlisted" ? "Leave the waitlist" : "Unbook me"}</button>`}
       ${home}`;
   }
   return html`<div class="auth"><div class="auth-card">
@@ -2167,7 +2182,7 @@ function AboutPage({ signedIn }) {
       <li><b>A limit per person:</b> up to ${limit} weekly AutoBook classes. Classes that rarely fill (no more than once in the last 4 times they were held) don't count, since nobody misses out, up to ${CFG.totalLimit || 15} in all.</li>
       <li><b>A limit on popular classes:</b> on classes that fill within about an hour of booking opening, only part of the spots (half, to start) can be booked by AutoBook. The rest are left for people who book by hand.</li>
       <li><b>Monthly check-in:</b> on the 1st, members confirm the weekly classes they still want. Anything not confirmed by the 5th is paused, so spots aren't held for people who stopped coming.</li>
-      <li><b>Easy to give a spot back:</b> a reminder 30 minutes before class (and the evening before, by email) has a "Can't make it" button that cancels the booking so someone else can have it.</li>
+      <li><b>Easy to give a spot back:</b> a reminder 30 minutes before class (and the evening before, by email) has a "Can't make it" button that unbooks you so someone else can have the spot.</li>
       <li><b>No special access:</b> ClassClaim books through the same public schedule everyone uses, and follows its rules and limits.</li>
       <li><b>An off switch:</b> the person who runs ClassClaim can pause all booking instantly, for example if the Monon Center asks.</li>
     </ul>
@@ -2327,7 +2342,7 @@ function AdminGuide() {
       ${gCard("green", "A limit per person", `Up to ${limit} weekly AutoBook classes each. Classes that rarely fill don't count, up to ${CFG.totalLimit || 15} in all. The admin can change both numbers.`)}
       ${gCard("red", "Limits on popular classes", "On classes that fill within about an hour, only half the spots (adjustable) can be booked by AutoBook. The rest stay open for people booking by hand.")}
       ${gCard("purple", "Monthly check-in", "On the 1st, members confirm the weekly classes they still want. Anything not confirmed by the 5th is paused.")}
-      ${gCard("yellow", "Giving spots back is easy", `The evening email, morning email and 30-minute reminder each have a "Can't make it" button that cancels and frees the spot.`)}
+      ${gCard("yellow", "Giving spots back is easy", `The evening email, morning email and 30-minute reminder each have a "Can't make it" button that unbooks them and frees the spot.`)}
       ${gCard("blue", "No special access", `The same public schedule and rules as everyone, with requests labeled ClassClaim.cc. ${approval ? "Members are approved by hand." : "Members join with their own Monon class account."}`)}
       ${gCard("teal", "An off switch", "One switch pauses all booking, syncing and cancelling instantly, for example if the Monon Center asks.")}
     </div>
@@ -2335,7 +2350,7 @@ function AdminGuide() {
     <h2>Helping people get into the classes they need</h2>
     <div class="guide-cards two">
       ${gCard("green", "A fair line for popular classes", "When a limited class's weekly spots are taken, members join a line. When one frees up, the next person gets 24 hours to claim it.")}
-      ${gCard("blue", "Spots go back into circulation", `"Can't make it" cancels on the real schedule, so the spot opens up for anyone, including people on the waitlist.`)}
+      ${gCard("blue", "Spots go back into circulation", `"Can't make it" unbooks them on the real schedule, so the spot opens up for anyone, including people on the waitlist.`)}
       ${gCard("purple", "Follows schedule changes", "Checked hourly. A class renamed for one week is still booked; moved or cancelled classes are flagged.")}
       ${gCard("yellow", "Points to classes with room", "The coach only suggests classes with open spots, and members see fill bars and waitlists before they choose.")}
     </div>
@@ -2735,13 +2750,17 @@ function App({ backend }) {
     request: (c, jw) => run(() => backend.requestClass(c.slot_id, jw), (r) =>
       r.status === "booked" ? `Booked ${c.name}!` : r.status === "waitlisted" ? `You're on the waitlist for ${c.name}.`
         : r.status === "scheduled" ? `We'll book ${c.name} when it opens.` : r.message || `Status: ${r.status}`),
-    cancel: (c) => run(() => backend.cancelClass(c.slot_id), (r) => r.status === "skipped" ? "AutoBook turned off for this class." : `Cancelled ${c.name}.`),
+    cancel: (c) => {
+      const waiting = data.reqBySlot.get(c.slot_id)?.status === "waitlisted";
+      return run(() => backend.cancelClass(c.slot_id), (r) => r.status === "skipped" ? "AutoBook turned off for this class."
+        : waiting ? `You're off the waitlist for ${c.name}.` : `You're unbooked from ${c.name}.`);
+    },
     addRule: (c) => run(() => { memberLimit(c.name, c.weekday, c.local_time); return backend.addRule({ class_name: c.name, weekday: c.weekday, local_time: c.local_time, join_waitlist: true }); },
       `${c.name} will be booked every ${DAYS[c.weekday]}.`),
     updateRule: (r, patch) => run(() => { if (patch.active && !r.active) memberLimit(r.class_name, r.weekday, r.local_time); return backend.updateRule(r.id, patch); }, patch.active === false ? "Paused." : "Resumed."),
     deleteRule: (r) => run(() => backend.deleteRule(r.id), "Taken off AutoBook."),
     addReminder: (c) => run(() => backend.addReminder(c.slot_id), `We'll remind you when booking opens for ${c.name}.`),
-    cancelReminder: (x, c) => run(() => backend.cancelReminder(x.id), `Reminder for ${c.name} cancelled.`),
+    cancelReminder: (x, c) => run(() => backend.cancelReminder(x.id), `Reminder for ${c.name} turned off.`),
     addReminderRule: (c) => run(() => backend.addReminderRule({ class_name: c.name, weekday: c.weekday, local_time: c.local_time }),
       `You'll get a reminder every ${DAYS[c.weekday]} when booking opens for ${c.name}.`),
     deleteReminderRule: (r) => run(() => backend.deleteReminderRule(r.id), "Weekly reminder removed."),

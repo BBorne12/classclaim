@@ -415,9 +415,10 @@ function createDemoBackend() {
       if (!r) return { status: "cancelled" };
       if (r.status === "scheduled") Object.assign(r, { status: "skipped", message: "You turned off AutoBook for this class." });
       else {
+        const via = r.status === "waitlisted" ? "app_waitlist" : "app";
         if (r.status === "booked") c.booked -= 1;
         if (r.status === "waitlisted") c.waitlist -= 1;
-        Object.assign(r, { status: "cancelled", message: "Demo: cancelled." });
+        Object.assign(r, { status: "cancelled", message: "Cancelled from ClassClaim.", cancelled_via: via });
       }
       save();
       return { status: r.status };

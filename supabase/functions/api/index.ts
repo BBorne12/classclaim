@@ -649,6 +649,7 @@ Rules:
 - No medical, injury, diet, weight or body comments.
 - Use their first name at most once, and not every day.
 - Don't repeat yourself: you're shown your last few lines to them. Pick a different angle and different opening words.
+- "Cancelled" is only for a class itself being called off. If a member gave up their spot, say they "unbooked", never that they cancelled.
 - Only say "welcome" if you're told they're new.
 - Badge names are in title case in the app; use them as given.`;
 
@@ -757,7 +758,8 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
   const nowIso = ctx.now.toISOString();
   const upcoming = all.filter((r) => r.cls!.starts_at > nowIso && ["scheduled", "in_progress", "booked", "waitlisted", "class_removed"].includes(r.status))
     .sort((a, b) => a.cls!.starts_at.localeCompare(b.cls!.starts_at));
-  const past = all.filter((r) => r.cls!.starts_at <= nowIso && ["booked", "cancelled"].includes(r.status));
+  const past = all.filter((r) => r.cls!.starts_at <= nowIso && ["booked", "cancelled"].includes(r.status)
+    && !(r.status === "cancelled" && r.cls!.removed_at)); // the class was cancelled, not the member's doing
 
   // Streak and badges, by the app's own rules.
   const { streak, badges } = computeBadges(history ?? [], { now: ctx.now, formats: BADGE_FORMATS, classDays: await classDays() }) as
@@ -791,12 +793,12 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
   }
 
   const first = (p.full_name ?? "").trim().split(/\s+/)[0] || "there";
-  const byClass = new Map<string, { attended: number; cancelled: number }>();
+  const byClass = new Map<string, { attended: number; unbooked: number }>();
   for (const r of past) {
     const c = r.cls!;
     const k = `${shortName(c.name)}, ${WEEKDAYS[c.weekday]} ${hhmmText(c.local_time)}, ${c.instructor || "no instructor"} (${FORMAT_NAMES[c.format ?? 0] ?? "other"})`;
-    const e = byClass.get(k) ?? { attended: 0, cancelled: 0 };
-    if (r.status === "booked") e.attended++; else e.cancelled++;
+    const e = byClass.get(k) ?? { attended: 0, unbooked: 0 };
+    if (r.status === "booked") e.attended++; else e.unbooked++;
     byClass.set(k, e);
   }
   const member = [
@@ -817,7 +819,7 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
         : r.status === "waitlisted" ? "on the waitlist" : r.status === "booked" ? "booked" : "on AutoBook, to be booked when booking opens";
       return `- #${c.slot_id} ${coachSpan(c)} ${shortName(c.name)} (${c.instructor || "no instructor"}): ${st}${r.stand_in_for ? `; listed in place of their weekly ${r.stand_in_for}` : ""}`;
     }).join("\n") || "none"}`,
-    `Past classes (last ~10 weeks):\n${[...byClass].map(([k, e]) => `- ${k}: attended ${e.attended}${e.cancelled ? `, cancelled ${e.cancelled}` : ""}`).join("\n") || "none yet"}`,
+    `Past classes (last ~10 weeks):\n${[...byClass].map(([k, e]) => `- ${k}: attended ${e.attended}${e.unbooked ? `, unbooked ${e.unbooked}` : ""}`).join("\n") || "none yet"}`,
     suggestOk
       ? `A class suggestion is allowed today, if one clearly fits. Never suggest: ${skips.map((k) => k.kind === "class" ? `${k.class_name} (any time)` : `anything on ${WEEKDAYS[k.weekday!]}s at ${hhmmText(k.local_time!)}`).join("; ") || "(nothing hidden)"}`
       : "No class suggestion today: suggestion must be null.",
@@ -1687,7 +1689,9 @@ async function cancelClass(me: Profile, slotId: number, via: "app" | "link" = "a
   }
   const result = await ss.cancel(slotId);
   if (!result.ok) throw new HttpError(502, result.message);
-  const patch = { status: "cancelled", completed_at: now, message: "Cancelled from ClassClaim.", cancelled_via: via };
+  // The app shows this as "Unbooked" or "Left waitlist". Keep the message as is: admin_stats() counts by it.
+  const patch = { status: "cancelled", completed_at: now, message: "Cancelled from ClassClaim.",
+    cancelled_via: r?.status === "waitlisted" ? `${via}_waitlist` : via };
   if (r) await db.from("requests").update(patch).eq("id", r.id);
   else await db.from("requests").insert({ user_id: me.id, slot_id: slotId, ...patch });
   return { status: "cancelled" };
