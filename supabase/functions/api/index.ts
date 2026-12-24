@@ -1,6 +1,7 @@
 // ClassClaim API — one Supabase Edge Function that does everything server-side:
 //   cron jobs:   sync (refresh class list), run (book classes as their window opens)
 //   public:      join (redeem an invite link), feedback
+//   feed key:    class_feed (one member's upcoming classes, read-only)
 //   signed-in:   link, refresh, request, cancel, push_subscribe/unsubscribe
 //   admin:       invite
 //
@@ -1615,6 +1616,39 @@ async function linkAccount(me: Profile) {
   return { full_name: page.fullName, mine: page.mine };
 }
 
+const sha256Hex = async (s: string) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s))), (b) => b.toString(16).padStart(2, "0")).join("");
+
+// Private class list for a member's own devices, opened with a key from feed_keys. Read-only: it can't book
+// or cancel. "fresh" first checks the class site, at most every 5 minutes, so changes made there are caught.
+async function classFeed(key: unknown, fresh: boolean) {
+  if (typeof key !== "string" || key.length < 32 || key.length > 200) throw new HttpError(401, "That key isn't valid.");
+  const { data: row, error } = await db.from("feed_keys").select("key_hash,user_id,checked_at").eq("key_hash", await sha256Hex(key)).maybeSingle();
+  if (error) throw error;
+  if (!row) throw new HttpError(401, "That key isn't valid.");
+  let checkedAt = row.checked_at as string | null, problem: string | null = null;
+  if (fresh && (!checkedAt || Date.now() - new Date(checkedAt).getTime() > 5 * 60e3)) {
+    try {
+      const { data: who } = await db.from("profiles").select("*").eq("id", row.user_id).single();
+      await linkAccount(who as Profile);
+      checkedAt = new Date().toISOString();
+      await db.from("feed_keys").update({ checked_at: checkedAt }).eq("key_hash", row.key_hash);
+    } catch (e) {
+      console.error("class feed check failed", e);
+      problem = "Couldn't check the class site just now.";
+    }
+  }
+  const { data, error: e2 } = await db.from("requests").select("slot_id,status,cls:classes!inner(name,starts_at,ends_at,removed_at)")
+    .eq("user_id", row.user_id).in("status", ["booked", "waitlisted"])
+    .gt("cls.ends_at", new Date().toISOString()).is("cls.removed_at", null);
+  if (e2) throw e2;
+  const classes = (data ?? []).map((r) => {
+    const c = r.cls as unknown as { name: string; starts_at: string; ends_at: string };
+    return { slot_id: r.slot_id, status: r.status, name: c.name, starts_at: c.starts_at, ends_at: c.ends_at };
+  }).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+  return { classes, checked_at: checkedAt, problem };
+}
+
 // Bring our records in line with what SuperSaaS says this person is registered for.
 async function reconcile(userId: string, mine: number[]) {
   const now = new Date().toISOString();
@@ -1966,6 +2000,7 @@ Deno.serve(async (req) => {
     if (action === "email_apply") return json(await emailApply(body.token));
     if (action === "push_key") return json({ key: (await getVapid()).publicKey });
     if (action === "feedback") return json(await feedback(req, body));
+    if (action === "class_feed") return json(await classFeed(body.key, body.fresh === true));
 
     const me = await currentUser(req);
     switch (action) {
