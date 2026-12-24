@@ -1,9 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261224a";
-import { computeBadges } from "./badges.js?v=20261224a";
-import { pickSign } from "./coach-signs.js?v=20261224a";
+import { createBackend } from "./backend.js?v=20261224b";
+import { computeBadges } from "./badges.js?v=20261224b";
+import { pickSign } from "./coach-signs.js?v=20261224b";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -718,7 +718,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261224a";
+const MASCOT_JS = "./mascot.js?v=20261224b";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -1042,7 +1042,7 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./coach-egg.js?v=20261224a").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
+    import("./coach-egg.js?v=20261224b").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const goals = data.profile.coach_goals;
@@ -1141,7 +1141,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261224a").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261224b").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -1236,7 +1236,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
   // Three tiles; each opens a card (a bottom sheet on phones).
   const [open, setOpen] = useState(null); // "coming" | "autobook" | "recent"
   const upcoming = data.requests
-    .filter((r) => r.cls && new Date(r.cls.starts_at) > now && ["scheduled", "in_progress", "booked", "waitlisted"].includes(r.status))
+    .filter((r) => r.cls && !r.cls.removed_at && new Date(r.cls.starts_at) > now && ["scheduled", "in_progress", "booked", "waitlisted"].includes(r.status))
     .sort((a, b) => a.cls.starts_at.localeCompare(b.cls.starts_at));
   // Reminders for classes not yet open (skipping ones already set to auto-book).
   const reminding = data.reminders
@@ -2797,7 +2797,7 @@ function App({ backend }) {
   // Tapping the tab you're already on goes back to the top.
   const tabTap = (k) => { if (page === k) scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); };
   const pendingCount = data.pending?.length ?? 0;
-  const myCount = data.requests.filter((r) => r.cls && new Date(r.cls.starts_at) > now && ["booked", "waitlisted", "scheduled"].includes(r.status)).length;
+  const myCount = data.requests.filter((r) => r.cls && !r.cls.removed_at && new Date(r.cls.starts_at) > now && ["booked", "waitlisted", "scheduled"].includes(r.status)).length;
   const st = data.status;
   const page = route.name;
 

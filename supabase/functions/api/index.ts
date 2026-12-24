@@ -759,7 +759,7 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
   const upcoming = all.filter((r) => r.cls!.starts_at > nowIso && ["scheduled", "in_progress", "booked", "waitlisted", "class_removed"].includes(r.status))
     .sort((a, b) => a.cls!.starts_at.localeCompare(b.cls!.starts_at));
   const past = all.filter((r) => r.cls!.starts_at <= nowIso && ["booked", "cancelled"].includes(r.status)
-    && !(r.status === "cancelled" && r.cls!.removed_at)); // the class was cancelled, not the member's doing
+    && !r.cls!.removed_at); // a class that was called off was neither attended nor given up
 
   // Streak and badges, by the app's own rules.
   const { streak, badges } = computeBadges(history ?? [], { now: ctx.now, formats: BADGE_FORMATS, classDays: await classDays() }) as
@@ -780,9 +780,9 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
   const recap = isSunday(ctx.now) ? await weekRecap(p.id, ctx.now, history ?? []) : null;
 
   // A new line each day, and again when something they'd notice changes.
-  const group = (s: string) => (s === "waitlisted" ? "w" : s === "class_removed" ? "x" : "b");
+  const group = (r: CoachReq) => (r.status === "class_removed" || r.cls!.removed_at ? "x" : r.status === "waitlisted" ? "w" : "b");
   const today = `${localParts(ctx.now).year}-${localParts(ctx.now).month}-${localParts(ctx.now).day}`;
-  const basis = await sha(JSON.stringify([2, today, upcoming.map((r) => [r.slot_id, group(r.status)]), rules ?? [], p.coach_goals ?? [], skips,
+  const basis = await sha(JSON.stringify([2, today, upcoming.map((r) => [r.slot_id, group(r)]), rules ?? [], p.coach_goals ?? [], skips,
     streak.current, streak.thisWeek, (recentAwards ?? []).length]));
   if (!opts.force && prev?.basis === basis) return "unchanged";
 
@@ -815,7 +815,7 @@ async function coachFor(p: { id: string; full_name: string | null; coach_goals: 
     `Weekly AutoBook classes: ${(rules ?? []).map((r) => `${r.class_name}, ${WEEKDAYS[r.weekday]}s ${hhmmText(r.local_time)}${!r.active ? " (turned off)" : r.lapsed ? " (paused)" : ""}`).join("; ") || "none"}`,
     `Upcoming classes:\n${upcoming.map((r) => {
       const c = r.cls!;
-      const st = r.status === "class_removed" ? "REMOVED from the schedule"
+      const st = r.status === "class_removed" || c.removed_at ? "REMOVED from the schedule"
         : r.status === "waitlisted" ? "on the waitlist" : r.status === "booked" ? "booked" : "on AutoBook, to be booked when booking opens";
       return `- #${c.slot_id} ${coachSpan(c)} ${shortName(c.name)} (${c.instructor || "no instructor"}): ${st}${r.stand_in_for ? `; listed in place of their weekly ${r.stand_in_for}` : ""}`;
     }).join("\n") || "none"}`,
@@ -1450,8 +1450,11 @@ async function sync() {
     await db.from("classes").update({ removed_at: now }).in("slot_id", ids);
     const { data: hit } = await db.from("requests")
       .update({ status: "class_removed", message: "This class was removed from the schedule.", completed_at: now })
-      .in("slot_id", ids).in("status", ["scheduled"]).select("user_id, slot_id");
-    await notifyRemoved(hit ?? [], removed);
+      .in("slot_id", ids).in("status", ["scheduled"]).select("user_id, slot_id, status");
+    // Members already booked or waitlisted keep that status (if the class comes back, so do they), but they're told too.
+    const { data: held } = await db.from("requests").select("user_id, slot_id, status")
+      .in("slot_id", ids).in("status", ["booked", "waitlisted"]);
+    await notifyRemoved([...(hit ?? []), ...(held ?? [])], removed).catch((e) => console.error("removed notices failed", e));
   }
   const restoredIds = changes.filter((c) => c.kind === "restored").map((c) => c.slot_id as number);
   if (restoredIds.length) {
@@ -1486,16 +1489,17 @@ async function peek() {
   return { checked: rows.length, changed };
 }
 
-async function notifyRemoved(hits: { user_id: string; slot_id: number }[], removed: { slot_id: number; name: string; starts_at: string }[]) {
+async function notifyRemoved(hits: { user_id: string; slot_id: number; status: string }[], removed: { slot_id: number; name: string; starts_at: string }[]) {
   if (!hits.length) return;
   const { data: people } = await db.from("profiles").select("id,email,notify_email").in("id", [...new Set(hits.map((h) => h.user_id))]);
   for (const h of hits) {
     const p = people?.find((x) => x.id === h.user_id);
     const c = removed.find((x) => x.slot_id === h.slot_id);
+    const mine = h.status === "booked" ? ". You were booked in this class." : h.status === "waitlisted" ? ". You were on its waitlist." : ", so it won't be booked.";
     if (p?.notify_email && c) {
-      await notify(p.email, `Class removed: ${c.name}`, `${c.name} on ${fmtWhen(c.starts_at)} was removed from the schedule, so it won't be booked.`);
+      await notify(p.email, `Class removed: ${c.name}`, `${c.name} on ${fmtWhen(c.starts_at)} was removed from the schedule${mine}`);
     }
-    if (c) await pushTo(h.user_id, { title: `Class removed: ${c.name}`, body: `${fmtWhen(c.starts_at)} was taken off the schedule, so it won't be booked.`, tag: `removed-${c.slot_id}`, url: `${APP_URL}#/changes` }).catch(() => 0);
+    if (c) await pushTo(h.user_id, { title: `Class removed: ${c.name}`, body: `${fmtWhen(c.starts_at)} was taken off the schedule${mine}`, tag: `removed-${c.slot_id}`, url: `${APP_URL}#/changes` }).catch(() => 0);
   }
 }
 
