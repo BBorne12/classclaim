@@ -1,9 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261224b";
-import { computeBadges } from "./badges.js?v=20261224b";
-import { pickSign } from "./coach-signs.js?v=20261224b";
+import { createBackend } from "./backend.js?v=20261230a";
+import { computeBadges } from "./badges.js?v=20261230a";
+import { pickSign } from "./coach-signs.js?v=20261230a";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -459,6 +459,23 @@ function Capacity({ c }) {
     </div>`;
 }
 
+// Shown while something that can take a few seconds is under way (booking, waitlists, AutoBook…).
+// It covers the page at once so nothing gets tapped twice, but only becomes visible after a moment,
+// so quick actions don't flash. If it runs long, a second line says it's still going.
+function Working({ label }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!label) return;
+    const t = setTimeout(() => setSlow(true), 6000);
+    return () => clearTimeout(t);
+  }, [label]);
+  return html`<div role="status" aria-live="polite">${label && html`<div class="working"><div class="working-card">
+    <div class="spinner" aria-hidden="true"></div>
+    <div><b>${label}</b><span>${slow ? "Still working on it. Hang tight." : "This can take a few seconds."}</span></div>
+  </div></div>`}</div>`;
+}
+
 function Toasts({ toasts }) {
   return html`<div class="toasts" role="status" aria-live="polite">
     ${toasts.map((t) => html`<div key=${t.id} class="toast toast-${t.tone}">${t.text}</div>`)}
@@ -718,7 +735,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261224b";
+const MASCOT_JS = "./mascot.js?v=20261230a";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -1042,7 +1059,7 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./coach-egg.js?v=20261224b").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
+    import("./coach-egg.js?v=20261230a").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const goals = data.profile.coach_goals;
@@ -1141,7 +1158,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261224b").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261230a").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -2571,6 +2588,7 @@ function App({ backend }) {
   const [linking, setLinking] = useState(null);
   const [openSlot, setOpenSlot] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [working, setWorking] = useState(""); // what the "working on it" pop-up says
   const [menu, setMenu] = useState(false);
   // Account menu: a pop-up over a blurred page. It lives outside the header (whose own blur would trap it),
   // is placed under the avatar once the page is locked, and closes on an outside tap, Escape, resize or page change.
@@ -2623,6 +2641,8 @@ function App({ backend }) {
   const [toasts, setToasts] = useState([]);
   // Demo only: ?demo&now=2027-01-03T10:00 pretends it's that moment (for trying the monthly check-in).
   const fakeNow = backend.mode === "demo" && new URLSearchParams(location.search).get("now");
+  // Demo only: ?demo&slow=8 makes each action take 8 seconds (for trying the "working on it" pop-up).
+  const fakeSlow = backend.mode === "demo" ? Number(new URLSearchParams(location.search).get("slow")) || 0 : 0;
   const clock = () => (fakeNow ? new Date(fakeNow) : new Date());
   const [now, setNow] = useState(clock());
   const [filters, setFilters] = useState({ q: "", formats: new Set(), mine: false });
@@ -2716,14 +2736,15 @@ function App({ backend }) {
     return () => clearTimeout(t);
   }, [!!data, push.state]);
 
-  const run = async (fn, okText) => {
+  const run = async (fn, okText, label = "One moment…") => {
     setBusy(true);
+    setWorking(label);
     let timer;
     const timeout = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error("That took too long. Check your connection and try again.")), 80e3);
     });
     try {
-      const work = (async () => { const r = await fn(); await reload(); return r; })();
+      const work = (async () => { if (fakeSlow) await new Promise((ok) => setTimeout(ok, fakeSlow * 1000)); const r = await fn(); await reload(); return r; })();
       const res = await Promise.race([work, timeout]);
       const text = typeof okText === "function" ? okText(res) : okText;
       if (text) toast(text, "good");
@@ -2732,6 +2753,7 @@ function App({ backend }) {
       reload();
     } finally {
       clearTimeout(timer);
+      setWorking("");
       setBusy(false); // always unlock the buttons, even if a request stalled
     }
   };
@@ -2749,16 +2771,18 @@ function App({ backend }) {
   const actions = {
     request: (c, jw) => run(() => backend.requestClass(c.slot_id, jw), (r) =>
       r.status === "booked" ? `Booked ${c.name}!` : r.status === "waitlisted" ? `You're on the waitlist for ${c.name}.`
-        : r.status === "scheduled" ? `We'll book ${c.name} when it opens.` : r.message || `Status: ${r.status}`),
+        : r.status === "scheduled" ? `We'll book ${c.name} when it opens.` : r.message || `Status: ${r.status}`,
+      new Date(c.opens_at) > new Date() ? "Setting up AutoBook…" : c.booked >= c.capacity ? "Joining the waitlist…" : "Booking your spot…"),
     cancel: (c) => {
-      const waiting = data.reqBySlot.get(c.slot_id)?.status === "waitlisted";
+      const was = data.reqBySlot.get(c.slot_id)?.status, waiting = was === "waitlisted";
       return run(() => backend.cancelClass(c.slot_id), (r) => r.status === "skipped" ? "AutoBook turned off for this class."
-        : waiting ? `You're off the waitlist for ${c.name}.` : `You're unbooked from ${c.name}.`);
+        : waiting ? `You're off the waitlist for ${c.name}.` : `You're unbooked from ${c.name}.`,
+        waiting ? "Leaving the waitlist…" : was === "booked" ? "Giving up your spot…" : "Turning off AutoBook…");
     },
     addRule: (c) => run(() => { memberLimit(c.name, c.weekday, c.local_time); return backend.addRule({ class_name: c.name, weekday: c.weekday, local_time: c.local_time, join_waitlist: true }); },
-      `${c.name} will be booked every ${DAYS[c.weekday]}.`),
+      `${c.name} will be booked every ${DAYS[c.weekday]}.`, "Setting up AutoBook…"),
     updateRule: (r, patch) => run(() => { if (patch.active && !r.active) memberLimit(r.class_name, r.weekday, r.local_time); return backend.updateRule(r.id, patch); }, patch.active === false ? "Paused." : "Resumed."),
-    deleteRule: (r) => run(() => backend.deleteRule(r.id), "Taken off AutoBook."),
+    deleteRule: (r) => run(() => backend.deleteRule(r.id), "Taken off AutoBook.", "Turning off AutoBook…"),
     addReminder: (c) => run(() => backend.addReminder(c.slot_id), `We'll remind you when booking opens for ${c.name}.`),
     cancelReminder: (x, c) => run(() => backend.cancelReminder(x.id), `Reminder for ${c.name} turned off.`),
     addReminderRule: (c) => run(() => backend.addReminderRule({ class_name: c.name, weekday: c.weekday, local_time: c.local_time }),
@@ -2872,6 +2896,7 @@ function App({ backend }) {
     ${installHelp && html`<${InstallDialog} onClose=${() => setInstallHelp(false)} />`}
     ${notifyPrompt && !openSlot && !installHelp && !support && !about && html`<${NotifyPrompt} push=${push} run=${run} busy=${busy}
         onInstallHelp=${() => setInstallHelp(true)} onClose=${() => setNotifyPrompt(false)} />`}
+    <${Working} label=${working} />
     <${Toasts} toasts=${toasts} />`;
 }
 
