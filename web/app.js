@@ -1,9 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261230a";
-import { computeBadges } from "./badges.js?v=20261230a";
-import { pickSign } from "./coach-signs.js?v=20261230a";
+import { createBackend } from "./backend.js?v=20261230b";
+import { computeBadges } from "./badges.js?v=20261230b";
+import { pickSign } from "./coach-signs.js?v=20261230b";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -735,7 +735,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261230a";
+const MASCOT_JS = "./mascot.js?v=20261230b";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -1059,7 +1059,7 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./coach-egg.js?v=20261230a").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
+    import("./coach-egg.js?v=20261230b").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const goals = data.profile.coach_goals;
@@ -1158,7 +1158,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261230a").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261230b").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -2092,6 +2092,10 @@ function EmailAction({ backend, token, signedIn }) {
   };
   const home = html`<a class="btn btn-ghost btn-block" href=${location.pathname + "#/schedule"}>${signedIn ? "Back to ClassClaim" : "Open ClassClaim"}</a>`;
   const i = state.info;
+  // What the "working on it" pop-up says while the button's action goes through.
+  const working = !i ? "" : i.action === "book" ? (i.full ? "Joining the waitlist…" : i.open ? "Booking your spot…" : "Setting up AutoBook…")
+    : ["confirm", "stop", "stop_morning", "stop_confirm"].includes(i.action) ? "One moment…"
+    : i.status === "scheduled" ? "Skipping this class…" : i.status === "waitlisted" ? "Leaving the waitlist…" : "Giving up your spot…";
   let body;
   if (state.step === "loading") body = html`<div class="loading" style="min-height:120px"><div class="spinner"></div></div>`;
   else if (state.step === "error") body = html`<h1>Link not available</h1><p>${state.message}</p>${home}`;
@@ -2165,7 +2169,8 @@ function EmailAction({ backend, token, signedIn }) {
       ${home}`;
   }
   return html`<div class="auth"><div class="auth-card">
-    <div class="brand brand-lg"><span class="logo">${logo}</span>${CFG.appName || "ClassClaim"}</div>${body}</div></div>`;
+    <div class="brand brand-lg"><span class="logo">${logo}</span>${CFG.appName || "ClassClaim"}</div>${body}</div></div>
+    <${Working} label=${state.step === "busy" ? working : ""} />`;
 }
 
 // ---------------------------------------------------------------------------
