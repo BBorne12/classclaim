@@ -563,6 +563,13 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
 .about-choice b { font-size: 0.9375rem; }
 .about-choice > span:nth-child(2) span { font-size: 0.8125rem; color: var(--text-2); line-height: 1.4; }
 .about-choice > svg { color: var(--text-3); flex-shrink: 0; }
+.about-choice.is-soon:hover { border-color: var(--border); }
+.about-choice b .pill { font-style: normal; margin-left: 4px; vertical-align: 1px; }
+.app-icon { flex-shrink: 0; width: 52px; height: 52px; border-radius: 13px; display: block; }
+.panel.more-apps { --fc: transparent; width: min(440px, calc(100vw - 48px)); }
+.more-apps h2 { margin-top: 0; }
+.more-apps > p { margin: 0 0 16px; color: var(--text-2); line-height: 1.5; }
+@media (max-width: 720px) { .panel.more-apps { width: 100%; } }
 .about-choice-icon { flex-shrink: 0; width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
 .dialog .fine.center a { color: var(--accent); font-weight: 600; }
 .guide-links { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 4px 0 16px; }

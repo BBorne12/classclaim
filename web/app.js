@@ -1,9 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261230b";
-import { computeBadges } from "./badges.js?v=20261230b";
-import { pickSign } from "./coach-signs.js?v=20261230b";
+import { createBackend } from "./backend.js?v=20261230c";
+import { computeBadges } from "./badges.js?v=20261230c";
+import { pickSign } from "./coach-signs.js?v=20261230c";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -131,6 +131,7 @@ const ICONS = {
   download: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14",
   share: "M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2",
   plus: "M12 5v14M5 12h14",
+  grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   dots: "M12 5.5h.01M12 12h.01M12 18.5h.01",
   info: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v5M12 7.5h.01",
   pause: "M9 5v14M15 5v14",
@@ -330,6 +331,29 @@ function SupportDialog({ onClose }) {
       <a class="btn btn-venmo btn-block" href=${venmo} target="_blank" rel="noopener">Send with Venmo</a>
       <p class="fine center">Opens Venmo to @${user}.</p>
     </div>`;
+}
+
+// Ben's other apps (account menu). A bottom sheet on phones, like the class panel. The list is in config.js.
+function MoreAppsPanel({ onClose }) {
+  const sheet = useRef(null);
+  useModal(onClose);
+  useSwipeToClose(sheet, onClose);
+  const inside = (a) => html`
+    <img class="app-icon" src=${a.icon} alt="" width="52" height="52" />
+    <span><b>${a.name}${a.soon ? html` <i class="pill pill-muted">Coming soon</i>` : a.inviteOnly && html` <i class="pill pill-info">Invite only</i>`}</b><span>${a.text}</span></span>`;
+  return html`
+    <div class="scrim" onClick=${onClose}></div>
+    <aside class="panel more-apps" ref=${sheet} role="dialog" aria-modal="true" aria-labelledby="apps-title">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <button class="icon-btn panel-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" size=${20} /></button>
+      <h2 id="apps-title">More apps by Ben</h2>
+      <p>ClassClaim is one of a few things I've made. Here are some others.</p>
+      <div class="about-choices">
+        ${CFG.otherApps.map((a) => a.soon
+          ? html`<div class="about-choice is-soon" key=${a.name}>${inside(a)}</div>`
+          : html`<a class="about-choice" key=${a.name} href=${a.url} target="_blank" rel="noopener">${inside(a)}<${Icon} name="chevR" size=${18} /></a>`)}
+      </div>
+    </aside>`;
 }
 
 // Feedback (account menu, signed in) or a question (welcome screen, anyone). Goes to the admins by email.
@@ -735,7 +759,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261230b";
+const MASCOT_JS = "./mascot.js?v=20261230c";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -1059,7 +1083,7 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./coach-egg.js?v=20261230b").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
+    import("./coach-egg.js?v=20261230c").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const goals = data.profile.coach_goals;
@@ -1158,7 +1182,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261230b").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261230c").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -2620,6 +2644,7 @@ function App({ backend }) {
   const [support, setSupport] = useState(false);
   const [feedback, setFeedback] = useState(false);
   const [about, setAbout] = useState(false);
+  const [moreApps, setMoreApps] = useState(false);
   const [loginDlg, setLoginDlg] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
   const [notifyPrompt, setNotifyPrompt] = useState(false);
@@ -2870,6 +2895,7 @@ function App({ backend }) {
           <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
           <button class="menu-item" onClick=${() => { setMenu(false); setFeedback(true); }}><${Icon} name="chat" />Send feedback</button>
           <button class="menu-item" onClick=${() => { setMenu(false); setAbout(true); }}><${Icon} name="info" />About</button>
+          ${CFG.otherApps?.length > 0 && html`<button class="menu-item" onClick=${() => { setMenu(false); setMoreApps(true); }}><${Icon} name="grid" />More apps by Ben</button>`}
           ${CFG.venmoUser && data.settings?.show_support && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
           <button class="menu-item" onClick=${() => backend.signOut()}><${Icon} name="close" />${backend.mode === "demo" ? "Reset demo" : "Sign out"}</button>
           <p class="menu-note">${DISCLAIMER}</p>
@@ -2895,11 +2921,12 @@ function App({ backend }) {
         actions=${actions} onClose=${() => setOpenSlot(null)} />`}
     ${support && html`<${SupportDialog} onClose=${() => setSupport(false)} />`}
     ${feedback && html`<${FeedbackDialog} backend=${backend} signedIn=${true} onClose=${() => setFeedback(false)} />`}
+    ${moreApps && html`<${MoreAppsPanel} onClose=${() => setMoreApps(false)} />`}
     ${about && html`<${AboutDialog} onClose=${() => setAbout(false)} />`}
     ${loginDlg && html`<${MononLoginDialog} profile=${data.profile} backend=${backend} toast=${toast} onClose=${() => setLoginDlg(false)}
       onDone=${() => { setLoginDlg(false); setLinking(null); reload(); }} />`}
     ${installHelp && html`<${InstallDialog} onClose=${() => setInstallHelp(false)} />`}
-    ${notifyPrompt && !openSlot && !installHelp && !support && !about && html`<${NotifyPrompt} push=${push} run=${run} busy=${busy}
+    ${notifyPrompt && !openSlot && !installHelp && !support && !about && !moreApps && html`<${NotifyPrompt} push=${push} run=${run} busy=${busy}
         onInstallHelp=${() => setInstallHelp(true)} onClose=${() => setNotifyPrompt(false)} />`}
     <${Working} label=${working} />
     <${Toasts} toasts=${toasts} />`;
