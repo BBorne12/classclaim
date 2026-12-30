@@ -23,7 +23,7 @@ window.CLASSCLAIM_CONFIG = {
   otherApps: [
     { name: "Found a Penguin", icon: "icons/apps/found-a-penguin.png", url: "https://foundapenguin.com/",
       text: "Little 3D-printed penguins get hidden, found and carried around the world. See where they've been." },
-    { name: "Two Sugars", icon: "icons/apps/two-sugars.png", url: "https://2sugars.benborne.net/", soon: true, inviteOnly: true,
+    { name: "Two Sugars", icon: "icons/apps/two-sugars.png", url: "https://2sugars.benborne.net/", inviteOnly: true,
       text: "A book for two of the coffee shops around you: find them, try them, and keep what you loved." },
   ],
   // Color groups used by the schedule (the number SuperSaaS gives each class).
