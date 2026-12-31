@@ -135,6 +135,7 @@ function parseSchedulePage(html) {
   return {
     classes,
     mine: arr("mine") || [],
+    mineShown: !!arr("mine"), // false if the page didn't list this person's bookings at all (not the same as having none)
     role: num("role") ?? 0,
     rpId: num("rp_id"),
     token: num("token"),
@@ -160,6 +161,7 @@ type Booking = { id: number; waitlisted: boolean | null; madeAt: string | null }
 class SuperSaaS {
   cookies = new Map<string, string>();
   page: ReturnType<typeof parseSchedulePage> | null = null;
+  loadedAt = 0; // when we last asked for the page
   // login: what the member types to sign in to the Monon schedule (their email, or a username).
   constructor(public login: string) {}
 
@@ -204,6 +206,7 @@ class SuperSaaS {
   }
 
   async loadSchedule() {
+    this.loadedAt = Date.now();
     const r = await this.request(SCHEDULE_URL);
     this.page = parseSchedulePage(r.html);
     return this.page;
@@ -1228,13 +1231,44 @@ async function remind() {
   // Claim each reminder before sending, so it goes out once even if two jobs overlap.
   const { data: due } = await db.from("requests").update({ reminded_at: new Date().toISOString() })
     .in("slot_id", soon.map((c) => c.slot_id)).in("status", ["booked", "waitlisted"]).is("reminded_at", null)
-    .select("user_id,slot_id,status");
+    .select("id,user_id,slot_id,status");
+  if (!due?.length) return 0;
+  // Waitlists move a lot in the last hours, so check the class site first: the reminder must say what's true now.
+  await refreshMembers(due.map((r) => r.user_id), 20e3);
+  const { data: latest } = await db.from("requests").select("id,status").in("id", due.map((r) => r.id));
   let sent = 0;
-  for (const r of due ?? []) {
+  for (const r of due) {
     const c = soon.find((x) => x.slot_id === r.slot_id)!;
-    sent += await pushTo(r.user_id, await reminderMsg(r.user_id, c, r.status)).catch(() => 0);
+    const status = latest?.find((x) => x.id === r.id)?.status ?? r.status;
+    if (!["booked", "waitlisted"].includes(status)) continue; // gave up the spot on the class site
+    sent += await pushTo(r.user_id, await reminderMsg(r.user_id, c, status)).catch(() => 0);
   }
   return sent;
+}
+
+// Bring these members in line with the class site. Never throws; gives up waiting after maxMs.
+async function refreshMembers(ids: string[], maxMs: number) {
+  const { data: people } = await db.from("profiles").select("*").in("id", [...new Set(ids)]);
+  const queue = [...(people ?? [])] as Profile[];
+  let done = 0;
+  const worker = async () => {
+    for (let p = queue.shift(); p; p = queue.shift()) {
+      try { await linkAccount(p); done++; } catch (e) { console.error("member check failed", p.id, e); }
+    }
+  };
+  let timer: number | undefined;
+  await Promise.race([Promise.all([1, 2, 3, 4].map(worker)), new Promise((ok) => { timer = setTimeout(ok, maxMs); })]);
+  clearTimeout(timer);
+  queue.length = 0; // out of time: start no more
+  return done;
+}
+
+// Hourly: anyone on a waitlist may have got a spot since the last look.
+async function refreshWaitlisted() {
+  const { data, error } = await db.from("requests").select("user_id,cls:classes!inner(starts_at,removed_at)")
+    .eq("status", "waitlisted").gt("cls.starts_at", new Date().toISOString()).is("cls.removed_at", null);
+  if (error) throw error;
+  return data?.length ? await refreshMembers(data.map((r) => r.user_id), 60e3) : 0;
 }
 
 // "Remind me when it opens": a heads-up the moment booking opens, with a button to book.
@@ -1552,7 +1586,8 @@ async function bookOne(ss: SuperSaaS, person: Profile, r: Req, k: Klass, opts: {
   }
 
   // The booking itself says whether it's on the waitlist; the reply to "Book" is only the fallback.
-  const booking = last.ok ? await ss.findBooking(r.slot_id).catch(() => null) : null;
+  const look = () => ss.findBooking(r.slot_id).catch(() => null);
+  const booking = last.ok ? await look() ?? await look() : null;
   const status = last.ok ? ((booking?.waitlisted ?? last.waitlisted) ? "waitlisted" : "booked") : "failed";
   const booking_id = booking?.id ?? null;
   await finish(r, { status, booking_id, message: last.message || null });
@@ -1665,9 +1700,13 @@ const DIRECT = ["Booked directly on SuperSaaS.", "Registered on SuperSaaS."]; //
 // Bring our records in line with what SuperSaaS says this person is registered for.
 // "mine" on the schedule page covers booked and waitlisted alike, so classes with a waitlist are looked up one by one.
 async function reconcile(userId: string, ss: SuperSaaS) {
+  if (!ss.page!.mineShown) throw new Error("SuperSaaS didn't show this member's bookings"); // don't mistake that for having none
   const mine = ss.page!.mine as number[];
   const now = new Date().toISOString();
-  const { data: reqs } = await db.from("requests").select("id,slot_id,status,message").eq("user_id", userId);
+  const { data: reqs } = await db.from("requests").select("id,slot_id,status,message,completed_at").eq("user_id", userId);
+  // Only change a record if nothing else (a booking, an unbooking) has changed it since we read it.
+  const change = (r: { id: string; status: string }, patch: Record<string, unknown>) =>
+    db.from("requests").update(patch).eq("id", r.id).eq("status", r.status);
   // Two days back, so a spot that opened up shortly before class still counts as booked.
   const { data: recent } = await db.from("classes").select("slot_id,starts_at").in("slot_id", mine.length ? mine : [-1])
     .gt("starts_at", new Date(Date.now() - 48 * 3600e3).toISOString());
@@ -1687,31 +1726,33 @@ async function reconcile(userId: string, ss: SuperSaaS) {
   };
 
   for (const r of reqs ?? []) {
+    // Booked or unbooked through ClassClaim after we loaded the page: the page is the older of the two.
+    if (r.completed_at && new Date(r.completed_at).getTime() >= ss.loadedAt) continue;
     const has = mine.includes(r.slot_id);
     if (has && ["scheduled", "failed", "cancelled", "skipped"].includes(r.status)) {
       const status = statusOf(r.slot_id);
-      if (status) await db.from("requests").update({ status, message: "Registered on SuperSaaS.", completed_at: (status === "waitlisted" && found.get(r.slot_id)?.madeAt) || now }).eq("id", r.id);
+      if (status) await change(r, { status, message: "Registered on SuperSaaS.", completed_at: (status === "waitlisted" && found.get(r.slot_id)?.madeAt) || now });
     } else if (has && ["booked", "waitlisted"].includes(r.status) && found.has(r.slot_id)) {
       const status = statusOf(r.slot_id);
       if (!status || status === r.status) continue;
       const message = DIRECT.includes(r.message ?? "") ? "Registered on SuperSaaS."
         : status === "booked" ? "A spot opened up, so you're off the waitlist." : "You joined the waitlist.";
       const madeAt = status === "waitlisted" ? found.get(r.slot_id)?.madeAt : null; // keeps the waitlist order right
-      await db.from("requests").update({ status, message, ...(madeAt ? { completed_at: madeAt } : {}) }).eq("id", r.id);
+      await change(r, { status, message, ...(madeAt ? { completed_at: madeAt } : {}) });
     } else if (!has && ["booked", "waitlisted"].includes(r.status)) {
       const { data: k } = await db.from("classes").select("starts_at").eq("slot_id", r.slot_id).single();
       if (k && k.starts_at > now) {
-        await db.from("requests").update({ status: "cancelled", message: "No longer registered on SuperSaaS.", completed_at: now }).eq("id", r.id);
+        await change(r, { status: "cancelled", message: "No longer registered on SuperSaaS.", completed_at: now });
       }
     }
   }
   const extra = [...upcomingIds].filter((id) => !ours.has(id) && statusOf(id));
   if (extra.length) {
-    await db.from("requests").insert(extra.map((slot_id) => {
+    await db.from("requests").upsert(extra.map((slot_id) => {
       const status = statusOf(slot_id);
       return { user_id: userId, slot_id, status, message: status === "booked" ? "Booked directly on SuperSaaS." : "Registered on SuperSaaS.",
         completed_at: (status === "waitlisted" && found.get(slot_id)?.madeAt) || now };
-    }));
+    }), { onConflict: "user_id,slot_id", ignoreDuplicates: true });
   }
 }
 
@@ -2030,7 +2071,9 @@ Deno.serve(async (req) => {
       if (st?.last_sync_at && Date.now() - new Date(st.last_sync_at).getTime() < 5 * 60e3) {
         return json({ skipped: "synced less than 5 minutes ago" });
       }
-      return json(await sync());
+      const synced = await sync();
+      const waitlisted = await refreshWaitlisted().catch((e) => { console.error("waitlist check failed", e); return 0; });
+      return json({ ...synced, waitlisted });
     }
     if (action === "start") return json(await start(body.email, body.redirect_to, body.username, body.invite));
     if (action === "digest") return json(await digest());
