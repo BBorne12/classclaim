@@ -1187,14 +1187,14 @@ async function pushUnsubscribe(me: Profile, endpoint: unknown) {
 }
 
 // The 30-minute heads-up, with a way to give the spot back.
-async function reminderMsg(userId: string, c: { slot_id: number; name: string; starts_at: string; room?: string | null; instructor?: string | null }, status: string, test = false): Promise<PushMsg> {
+async function reminderMsg(userId: string, c: { slot_id: number; name: string; starts_at: string; room?: string | null; instructor?: string | null }, status: string, test = false, justIn = false): Promise<PushMsg> {
   const drop = `${APP_URL}#/email/${await makeToken(userId, "drop", c.slot_id, new Date(c.starts_at).getTime())}`;
   const mins = Math.max(1, Math.round((new Date(c.starts_at).getTime() - Date.now()) / 60e3));
   const where = [c.room, c.instructor].filter(Boolean).join(" · ");
   const soon = test ? `${fmtWhen(c.starts_at)}` : mins >= 60 ? `at ${timeOnly(c.starts_at)}` : `in ${mins} minutes (${timeOnly(c.starts_at)})`;
   return {
     title: `${test ? "Test: " : ""}${c.name} starts ${soon}`,
-    body: `${status === "waitlisted" ? "You're on the waitlist. " : ""}${where ? where + ". " : ""}Can't make it? Tap to give up your spot.`,
+    body: `${status === "waitlisted" ? "You're on the waitlist. " : justIn ? "You're off the waitlist and booked. " : ""}${where ? where + ". " : ""}Can't make it? Tap to give up your spot.`,
     url: drop, tag: `reminder-${c.slot_id}`,
     actions: [{ action: "drop", title: "Can't make it", url: drop }, { action: "ok", title: "I'm going" }],
   };
@@ -1222,6 +1222,20 @@ async function notifyStandIns() {
   return fresh.length;
 }
 
+// A spot opened up: tell them right away, with an easy way to pass it on.
+async function offWaitlist(userId: string, slotId: number) {
+  const { data: c } = await db.from("classes").select("slot_id,name,starts_at,room,instructor,removed_at").eq("slot_id", slotId).single();
+  if (!c || c.removed_at || new Date(c.starts_at) <= new Date()) return;
+  const drop = `${APP_URL}#/email/${await makeToken(userId, "drop", slotId, new Date(c.starts_at).getTime())}`;
+  const where = [c.room, c.instructor].filter(Boolean).join(" · ");
+  await pushTo(userId, {
+    title: `You're off the waitlist: ${c.name}`,
+    body: `You're booked for ${fmtWhen(c.starts_at)}.${where ? ` ${where}.` : ""}`,
+    url: `${APP_URL}#/plan`, tag: `booking-${slotId}`,
+    actions: [{ action: "drop", title: "Can't make it", url: drop }, { action: "ok", title: "I'm going" }],
+  });
+}
+
 const REMINDER_MINUTES = 30;
 async function remind() {
   const now = Date.now();
@@ -1234,26 +1248,27 @@ async function remind() {
     .select("id,user_id,slot_id,status");
   if (!due?.length) return 0;
   // Waitlists move a lot in the last hours, so check the class site first: the reminder must say what's true now.
-  await refreshMembers(due.map((r) => r.user_id), 20e3);
+  await refreshMembers(due.map((r) => r.user_id), 20e3, new Set(due.map((r) => r.slot_id)));
   const { data: latest } = await db.from("requests").select("id,status").in("id", due.map((r) => r.id));
   let sent = 0;
   for (const r of due) {
     const c = soon.find((x) => x.slot_id === r.slot_id)!;
     const status = latest?.find((x) => x.id === r.id)?.status ?? r.status;
     if (!["booked", "waitlisted"].includes(status)) continue; // gave up the spot on the class site
-    sent += await pushTo(r.user_id, await reminderMsg(r.user_id, c, status)).catch(() => 0);
+    sent += await pushTo(r.user_id, await reminderMsg(r.user_id, c, status, false, r.status === "waitlisted" && status === "booked")).catch(() => 0);
   }
   return sent;
 }
 
 // Bring these members in line with the class site. Never throws; gives up waiting after maxMs.
-async function refreshMembers(ids: string[], maxMs: number) {
+// quiet: classes whose reminder is about to go out, which mentions a new spot itself.
+async function refreshMembers(ids: string[], maxMs: number, quiet?: Set<number>) {
   const { data: people } = await db.from("profiles").select("*").in("id", [...new Set(ids)]);
   const queue = [...(people ?? [])] as Profile[];
   let done = 0;
   const worker = async () => {
     for (let p = queue.shift(); p; p = queue.shift()) {
-      try { await linkAccount(p); done++; } catch (e) { console.error("member check failed", p.id, e); }
+      try { await linkAccount(p, quiet); done++; } catch (e) { console.error("member check failed", p.id, e); }
     }
   };
   let timer: number | undefined;
@@ -1263,8 +1278,11 @@ async function refreshMembers(ids: string[], maxMs: number) {
   return done;
 }
 
-// Hourly: anyone on a waitlist may have got a spot since the last look.
+// Hourly: anyone on a waitlist may have got a spot since the last look. Not overnight, so no one's
+// phone buzzes at 2 AM; the first check of the morning catches up.
 async function refreshWaitlisted() {
+  const hour = Number(localParts().hour);
+  if (hour >= 22 || hour < 5) return 0;
   const { data, error } = await db.from("requests").select("user_id,cls:classes!inner(starts_at,removed_at)")
     .eq("status", "waitlisted").gt("cls.starts_at", new Date().toISOString()).is("cls.removed_at", null);
   if (error) throw error;
@@ -1654,11 +1672,11 @@ async function run() {
 // ---------------------------------------------------------------------------
 // Signed-in actions
 
-async function linkAccount(me: Profile) {
+async function linkAccount(me: Profile, quiet?: Set<number>) {
   const ss = new SuperSaaS(mononLogin(me));
   const page = await ss.signIn();
   await db.from("profiles").update({ full_name: page.fullName, linked_at: new Date().toISOString() }).eq("id", me.id);
-  await reconcile(me.id, ss);
+  await reconcile(me.id, ss, quiet);
   return { full_name: page.fullName, mine: page.mine };
 }
 
@@ -1699,14 +1717,14 @@ const DIRECT = ["Booked directly on SuperSaaS.", "Registered on SuperSaaS."]; //
 
 // Bring our records in line with what SuperSaaS says this person is registered for.
 // "mine" on the schedule page covers booked and waitlisted alike, so classes with a waitlist are looked up one by one.
-async function reconcile(userId: string, ss: SuperSaaS) {
+async function reconcile(userId: string, ss: SuperSaaS, quiet?: Set<number>) {
   if (!ss.page!.mineShown) throw new Error("SuperSaaS didn't show this member's bookings"); // don't mistake that for having none
   const mine = ss.page!.mine as number[];
   const now = new Date().toISOString();
   const { data: reqs } = await db.from("requests").select("id,slot_id,status,message,completed_at").eq("user_id", userId);
   // Only change a record if nothing else (a booking, an unbooking) has changed it since we read it.
   const change = (r: { id: string; status: string }, patch: Record<string, unknown>) =>
-    db.from("requests").update(patch).eq("id", r.id).eq("status", r.status);
+    db.from("requests").update(patch).eq("id", r.id).eq("status", r.status).select("id");
   // Two days back, so a spot that opened up shortly before class still counts as booked.
   const { data: recent } = await db.from("classes").select("slot_id,starts_at").in("slot_id", mine.length ? mine : [-1])
     .gt("starts_at", new Date(Date.now() - 48 * 3600e3).toISOString());
@@ -1738,7 +1756,10 @@ async function reconcile(userId: string, ss: SuperSaaS) {
       const message = DIRECT.includes(r.message ?? "") ? "Registered on SuperSaaS."
         : status === "booked" ? "A spot opened up, so you're off the waitlist." : "You joined the waitlist.";
       const madeAt = status === "waitlisted" ? found.get(r.slot_id)?.madeAt : null; // keeps the waitlist order right
-      await change(r, { status, message, ...(madeAt ? { completed_at: madeAt } : {}) });
+      const { data: changed } = await change(r, { status, message, ...(madeAt ? { completed_at: madeAt } : {}) });
+      if (status === "booked" && changed?.length && upcomingIds.has(r.slot_id) && !quiet?.has(r.slot_id)) {
+        await offWaitlist(userId, r.slot_id).catch((e) => console.error("off-waitlist notice failed", e));
+      }
     } else if (!has && ["booked", "waitlisted"].includes(r.status)) {
       const { data: k } = await db.from("classes").select("starts_at").eq("slot_id", r.slot_id).single();
       if (k && k.starts_at > now) {

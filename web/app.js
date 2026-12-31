@@ -1,9 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261230d";
-import { computeBadges } from "./badges.js?v=20261230d";
-import { pickSign } from "./coach-signs.js?v=20261230d";
+import { createBackend } from "./backend.js?v=20261231a";
+import { computeBadges } from "./badges.js?v=20261231a";
+import { pickSign } from "./coach-signs.js?v=20261231a";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -284,7 +284,7 @@ function NotifyPrompt({ push, run, busy, onInstallHelp, onClose }) {
       <h2 id="notify-title">${asked ? "Still want to turn on notifications?" : "Turn on notifications?"}</h2>
       <p>Get the most out of ClassClaim. Your phone lets you know:</p>
       <ul class="install-steps">
-        ${item("check", "When a class is booked, or you're on the waitlist")}
+        ${item("check", "When a class is booked, you're on the waitlist, or you get off it")}
         ${item("bell", "The moment booking opens for a class you asked to be reminded about")}
         ${item("clock", html`30 minutes before class, with a one-tap <b>Can't make it</b>`)}
         ${item("alert", "If a class you're in is moved, cancelled or renamed")}
@@ -759,7 +759,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261230d";
+const MASCOT_JS = "./mascot.js?v=20261231a";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -1083,7 +1083,7 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./coach-egg.js?v=20261230d").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
+    import("./coach-egg.js?v=20261231a").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const goals = data.profile.coach_goals;
@@ -1182,7 +1182,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261230d").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261231a").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
