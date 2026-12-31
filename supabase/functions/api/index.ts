@@ -153,6 +153,9 @@ function extractFlash(html) {
 // </parser> -----------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
+// waitlisted is null when the site didn't say.
+type Booking = { id: number; waitlisted: boolean | null; madeAt: string | null };
+
 // A cookie-keeping SuperSaaS session for one person.
 class SuperSaaS {
   cookies = new Map<string, string>();
@@ -240,19 +243,25 @@ class SuperSaaS {
     return { ok, waitlisted, message };
   }
 
-  async findBookingId(slotId: number): Promise<number | null> {
+  // This member's own booking for a class: its id, whether it's on the waitlist, and when it was made.
+  async findBooking(slotId: number): Promise<Booking | null> {
     if (!this.page?.rpId) await this.loadSchedule();
     const p = this.page!;
     const r = await this.request(`/ajax/cap_slot/${p.rpId}?slot=${slotId}&token=${p.token}`, { ajax: true });
-    let data: { b?: unknown[][] };
+    let data: { b?: unknown[][]; l?: unknown[][] };
     try { data = JSON.parse(r.html); } catch { return null; }
     const mine = new Set([this.email, this.login].map((x) => x.toLowerCase()));
     const row = (data.b ?? []).find((b) => b.some((v) => typeof v === "string" && mine.has(v.toLowerCase())));
-    return row ? Number(row[0]) : null;
+    if (!row) return null;
+    // "l" lists the same bookings as shown on the site; its third value is above 0 when the site marks one "Waitlisted".
+    const shown = (data.l ?? []).find((x) => x[0] === row[0]);
+    const made = Number(row[3]);
+    return { id: Number(row[0]), waitlisted: shown ? Number(shown[2]) > 0 : null,
+      madeAt: made > 1e9 ? new Date(made * 1000).toISOString() : null };
   }
 
   async cancel(slotId: number): Promise<{ ok: boolean; message: string }> {
-    const bookingId = await this.findBookingId(slotId);
+    const bookingId = (await this.findBooking(slotId))?.id;
     if (!bookingId) return { ok: false, message: "Couldn't find your booking for this class on SuperSaaS." };
     const res = await this.request(SCHEDULE_URL, {
       method: "POST",
@@ -1542,8 +1551,10 @@ async function bookOne(ss: SuperSaaS, person: Profile, r: Req, k: Klass, opts: {
     await sleep(attempt < 5 ? 1000 : 3000);
   }
 
-  const status = last.ok ? (last.waitlisted ? "waitlisted" : "booked") : "failed";
-  const booking_id = last.ok ? await ss.findBookingId(r.slot_id).catch(() => null) : null;
+  // The booking itself says whether it's on the waitlist; the reply to "Book" is only the fallback.
+  const booking = last.ok ? await ss.findBooking(r.slot_id).catch(() => null) : null;
+  const status = last.ok ? ((booking?.waitlisted ?? last.waitlisted) ? "waitlisted" : "booked") : "failed";
+  const booking_id = booking?.id ?? null;
   await finish(r, { status, booking_id, message: last.message || null });
   if (person.notify_email) {
     const what = status === "booked" ? "You're booked" : status === "waitlisted" ? "You're on the waitlist" : "Booking failed";
@@ -1612,7 +1623,7 @@ async function linkAccount(me: Profile) {
   const ss = new SuperSaaS(mononLogin(me));
   const page = await ss.signIn();
   await db.from("profiles").update({ full_name: page.fullName, linked_at: new Date().toISOString() }).eq("id", me.id);
-  await reconcile(me.id, page.mine);
+  await reconcile(me.id, ss);
   return { full_name: page.fullName, mine: page.mine };
 }
 
@@ -1649,16 +1660,44 @@ async function classFeed(key: unknown, fresh: boolean) {
   return { classes, checked_at: checkedAt, problem };
 }
 
+const DIRECT = ["Booked directly on SuperSaaS.", "Registered on SuperSaaS."]; // admin_stats() leaves these out
+
 // Bring our records in line with what SuperSaaS says this person is registered for.
-async function reconcile(userId: string, mine: number[]) {
+// "mine" on the schedule page covers booked and waitlisted alike, so classes with a waitlist are looked up one by one.
+async function reconcile(userId: string, ss: SuperSaaS) {
+  const mine = ss.page!.mine as number[];
   const now = new Date().toISOString();
-  const { data: reqs } = await db.from("requests").select("id,slot_id,status").eq("user_id", userId);
-  const { data: upcoming } = await db.from("classes").select("slot_id").in("slot_id", mine.length ? mine : [-1]).gt("starts_at", now);
-  const upcomingIds = new Set((upcoming ?? []).map((c) => c.slot_id));
+  const { data: reqs } = await db.from("requests").select("id,slot_id,status,message").eq("user_id", userId);
+  // Two days back, so a spot that opened up shortly before class still counts as booked.
+  const { data: recent } = await db.from("classes").select("slot_id,starts_at").in("slot_id", mine.length ? mine : [-1])
+    .gt("starts_at", new Date(Date.now() - 48 * 3600e3).toISOString());
+  const upcomingIds = new Set((recent ?? []).filter((c) => new Date(c.starts_at) > new Date()).map((c) => c.slot_id as number));
+  const ours = new Map((reqs ?? []).map((r) => [r.slot_id as number, r]));
+
+  const hasWaitlist = new Set(ss.page!.classes.filter((c) => c.waitlist > 0).map((c) => c.slot_id as number));
+  const check = (recent ?? []).map((c) => c.slot_id as number)
+    .filter((id) => ours.get(id)?.status === "waitlisted" || (upcomingIds.has(id) && hasWaitlist.has(id)));
+  const found = new Map(await Promise.all(check.map(async (id) =>
+    [id, await ss.findBooking(id).catch(() => null) ?? await ss.findBooking(id).catch(() => null)] as const)));
+  // "waitlisted", "booked", or null if the site didn't say (then we leave things as they are until the next check).
+  const statusOf = (id: number) => {
+    if (!found.has(id)) return "booked";
+    const w = found.get(id)?.waitlisted;
+    return w == null ? null : w ? "waitlisted" : "booked";
+  };
+
   for (const r of reqs ?? []) {
     const has = mine.includes(r.slot_id);
     if (has && ["scheduled", "failed", "cancelled", "skipped"].includes(r.status)) {
-      await db.from("requests").update({ status: "booked", message: "Registered on SuperSaaS.", completed_at: now }).eq("id", r.id);
+      const status = statusOf(r.slot_id);
+      if (status) await db.from("requests").update({ status, message: "Registered on SuperSaaS.", completed_at: (status === "waitlisted" && found.get(r.slot_id)?.madeAt) || now }).eq("id", r.id);
+    } else if (has && ["booked", "waitlisted"].includes(r.status) && found.has(r.slot_id)) {
+      const status = statusOf(r.slot_id);
+      if (!status || status === r.status) continue;
+      const message = DIRECT.includes(r.message ?? "") ? "Registered on SuperSaaS."
+        : status === "booked" ? "A spot opened up, so you're off the waitlist." : "You joined the waitlist.";
+      const madeAt = status === "waitlisted" ? found.get(r.slot_id)?.madeAt : null; // keeps the waitlist order right
+      await db.from("requests").update({ status, message, ...(madeAt ? { completed_at: madeAt } : {}) }).eq("id", r.id);
     } else if (!has && ["booked", "waitlisted"].includes(r.status)) {
       const { data: k } = await db.from("classes").select("starts_at").eq("slot_id", r.slot_id).single();
       if (k && k.starts_at > now) {
@@ -1666,12 +1705,13 @@ async function reconcile(userId: string, mine: number[]) {
       }
     }
   }
-  const tracked = new Set((reqs ?? []).map((r) => r.slot_id));
-  const extra = [...upcomingIds].filter((id) => !tracked.has(id));
+  const extra = [...upcomingIds].filter((id) => !ours.has(id) && statusOf(id));
   if (extra.length) {
-    await db.from("requests").insert(extra.map((slot_id) => ({
-      user_id: userId, slot_id, status: "booked", message: "Booked directly on SuperSaaS.", completed_at: now,
-    })));
+    await db.from("requests").insert(extra.map((slot_id) => {
+      const status = statusOf(slot_id);
+      return { user_id: userId, slot_id, status, message: status === "booked" ? "Booked directly on SuperSaaS." : "Registered on SuperSaaS.",
+        completed_at: (status === "waitlisted" && found.get(slot_id)?.madeAt) || now };
+    }));
   }
 }
 
