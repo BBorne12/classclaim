@@ -1,9 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261231b";
-import { computeBadges } from "./badges.js?v=20261231b";
-import { pickSign } from "./coach-signs.js?v=20261231b";
+import { createBackend } from "./backend.js?v=20261231c";
+import { computeBadges } from "./badges.js?v=20261231c";
+import { pickSign } from "./coach-signs.js?v=20261231c";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -369,7 +369,7 @@ function SupportDialog({ onClose }) {
     </div>`;
 }
 
-// Ben's other apps (account menu). A bottom sheet on phones, like the class panel. The list is in config.js.
+// Ben's other apps and sites (account menu). A bottom sheet on phones, like the class panel. The list is in config.js.
 function MoreAppsPanel({ onClose }) {
   const sheet = useRef(null);
   useModal(onClose);
@@ -382,8 +382,8 @@ function MoreAppsPanel({ onClose }) {
     <aside class="panel more-apps" ref=${sheet} role="dialog" aria-modal="true" aria-labelledby="apps-title">
       <div class="sheet-handle" aria-hidden="true"></div>
       <button class="icon-btn panel-close" onClick=${onClose} aria-label="Close"><${Icon} name="close" size=${20} /></button>
-      <h2 id="apps-title">More apps by Ben</h2>
-      <p>ClassClaim is one of a few things I've made. Here are some others.</p>
+      <h2 id="apps-title">More from Ben</h2>
+      <p>ClassClaim is one of a few apps and websites I've made. Here are some others.</p>
       <div class="about-choices">
         ${CFG.otherApps.map((a) => a.soon
           ? html`<div class="about-choice is-soon" key=${a.name}>${inside(a)}</div>`
@@ -795,7 +795,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261231b";
+const MASCOT_JS = "./mascot.js?v=20261231c";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -1120,7 +1120,7 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./coach-egg.js?v=20261231b").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
+    import("./coach-egg.js?v=20261231c").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const goals = data.profile.coach_goals;
@@ -1219,7 +1219,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261231b").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261231c").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -2947,7 +2947,7 @@ function App({ backend }) {
           <a class="menu-item" href=${CFG.scheduleUrl} target="_blank" rel="noopener"><${Icon} name="clock" />Open the original schedule</a>
           <button class="menu-item" onClick=${() => { setMenu(false); setFeedback(true); }}><${Icon} name="chat" />Send feedback</button>
           <button class="menu-item" onClick=${() => { setMenu(false); setAbout(true); }}><${Icon} name="info" />About</button>
-          ${CFG.otherApps?.length > 0 && html`<button class="menu-item" onClick=${() => { setMenu(false); setMoreApps(true); }}><${Icon} name="grid" />More apps by Ben</button>`}
+          ${CFG.otherApps?.length > 0 && html`<button class="menu-item" onClick=${() => { setMenu(false); setMoreApps(true); }}><${Icon} name="grid" />More from Ben</button>`}
           ${CFG.venmoUser && data.settings?.show_support && html`<button class="menu-item" onClick=${() => { setMenu(false); setSupport(true); }}><${Icon} name="heart" />Support ClassClaim</button>`}
           <button class="menu-item" onClick=${() => backend.signOut()}><${Icon} name="close" />${backend.mode === "demo" ? "Reset demo" : "Sign out"}</button>
           <p class="menu-note">${DISCLAIMER}</p>
