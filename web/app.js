@@ -1,9 +1,9 @@
 import { h, render } from "https://esm.sh/preact@10.24.3";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "https://esm.sh/preact@10.24.3/hooks";
 import htm from "https://esm.sh/htm@3.1.1";
-import { createBackend } from "./backend.js?v=20261231a";
-import { computeBadges } from "./badges.js?v=20261231a";
-import { pickSign } from "./coach-signs.js?v=20261231a";
+import { createBackend } from "./backend.js?v=20261231b";
+import { computeBadges } from "./badges.js?v=20261231b";
+import { pickSign } from "./coach-signs.js?v=20261231b";
 
 const html = htm.bind(h);
 const CFG = window.CLASSCLAIM_CONFIG || {};
@@ -257,12 +257,48 @@ function InstallDialog({ onClose }) {
 const NOTIFY_FIRST_DAYS = 3;
 const NOTIFY_AGAIN_DAYS = 14;
 const NOTIFY_KEY = "classclaim-notify-prompt";
+const NOTIFY_GAP_DAYS = 7;    // at least this long between any two asks
+const NOTIFY_LINE_DAYS = 30;  // how long the line on My classes stays away once closed
 const notifyMemo = () => { try { return JSON.parse(localStorage.getItem(NOTIFY_KEY)) || {}; } catch { return {}; } };
+const notifySave = (extra) => { try { localStorage.setItem(NOTIFY_KEY, JSON.stringify({ ...notifyMemo(), ...extra })); } catch { /* private mode */ } };
+const daysSince = (t, now) => (t ? (now - t) / 86400e3 : Infinity);
+// Could this device turn notifications on, and is the member open to being asked?
+const canAskNotify = (push, demo) => ["off", "needs-install"].includes(push.state) && !notifyMemo().never
+  && !(demo && !new URLSearchParams(location.search).has("prompt")); // demo visitors aren't nagged
+// Right after joining a waitlist or setting up AutoBook or a reminder, when it would clearly help.
+const shouldHintNotify = (push, demo, now) => canAskNotify(push, demo) && daysSince(notifyMemo().last, now) >= NOTIFY_GAP_DAYS;
+// The quiet line on My classes. It gives way to the pop-up, and stays away for a while once closed.
+const showNotifyLine = (push, profile, demo, now) => shouldHintNotify(push, demo, now)
+  && !shouldPromptNotify(push, profile, demo, now) && daysSince(notifyMemo().line, now) >= NOTIFY_LINE_DAYS
+  && daysSince(profile?.created_at && new Date(profile.created_at), now) >= NOTIFY_FIRST_DAYS;
+
+const NOTIFY_HINTS = {
+  waitlisted: "Want your phone to tell you if a spot opens up?",
+  scheduled: "Want your phone to tell you the moment it's booked?",
+  reminder: "Want this reminder on your phone? Otherwise it comes by email.",
+};
+function NotifyHint({ kind, push, busy, again, onTurnOn, onClose }) {
+  return html`<div class="notify-hint" role="status">
+    <span class="notify-hint-text"><${Icon} name="bell" size=${17} />${NOTIFY_HINTS[kind]}</span>
+    <span class="notify-hint-actions">
+      <button class="btn btn-soft btn-sm" disabled=${busy} onClick=${onTurnOn}>${push.state === "needs-install" ? "Show me how" : "Turn on"}</button>
+      <button class="btn btn-ghost btn-sm" onClick=${() => onClose()}>Not now</button>
+      ${again && html`<button class="notify-never" onClick=${() => onClose(true)}>Don't ask again</button>`}
+    </span>
+  </div>`;
+}
+
+function NotifyLine({ push, busy, onTurnOn, onClose }) {
+  return html`<div class="notify-line">
+    <${Icon} name="bell" size=${15} /><span>Notifications are off</span>
+    <button class="notify-on" disabled=${busy} onClick=${onTurnOn}>${push.state === "needs-install" ? "Show me how" : "Turn on"}</button>
+    <button class="icon-btn" onClick=${onClose} aria-label="Hide this for now"><${Icon} name="close" size=${14} /></button>
+  </div>`;
+}
+
 function shouldPromptNotify(push, profile, demo, now) {
-  if (!["off", "needs-install"].includes(push.state)) return false;
-  if (demo && !new URLSearchParams(location.search).has("prompt")) return false; // demo visitors aren't nagged
+  if (!canAskNotify(push, demo)) return false;
   const m = notifyMemo();
-  if (m.never) return false;
   const age = profile?.created_at ? (now - new Date(profile.created_at)) / 86400e3 : Infinity;
   if (age < NOTIFY_FIRST_DAYS) return false;
   return !m.last || (now - m.last) / 86400e3 >= NOTIFY_AGAIN_DAYS;
@@ -271,7 +307,7 @@ function shouldPromptNotify(push, profile, demo, now) {
 function NotifyPrompt({ push, run, busy, onInstallHelp, onClose }) {
   const asked = notifyMemo().asked || 0;
   const done = (extra = {}) => {
-    localStorage.setItem(NOTIFY_KEY, JSON.stringify({ ...notifyMemo(), asked: asked + 1, last: Date.now(), ...extra }));
+    notifySave({ asked: asked + 1, last: Date.now(), ...extra });
     onClose();
   };
   const install = push.state === "needs-install";
@@ -759,7 +795,7 @@ const quotaText = ({ used, free, lim }) => `Using ${used} of ${lim}${free ? `, p
 // The stick figure (web/mascot.js, loaded only when he appears). Each spot has its own odds, and
 // never misses more than `cap` times in a row. Adding ?mascot to the address brings him every time
 // (?mascot=aqua, cycle, yoga… picks the workout in class details). Never with reduced motion.
-const MASCOT_JS = "./mascot.js?v=20261231a";
+const MASCOT_JS = "./mascot.js?v=20261231b";
 const mascotOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Arrived from a member's invite link (?invite=<code>)? Keep the code for the welcome screen.
 try {
@@ -828,7 +864,7 @@ function Hammock({ ymd }) {
   return mascotOK() ? html`<div class="hammock" ref=${ref} aria-hidden="true"></div>` : null;
 }
 
-function ClassPanel({ c, data, now, busy, actions, onClose }) {
+function ClassPanel({ c, data, now, busy, actions, onClose, hint }) {
   const [waitlist, setWaitlist] = useState(true);
   const sheet = useRef(null);
   useModal(onClose);
@@ -938,6 +974,7 @@ function ClassPanel({ c, data, now, busy, actions, onClose }) {
       ${!state.startsWith("past") && state !== "removed" && html`<div class="panel-cap"><${Capacity} c=${c} /><span class="fine">${c.booked} of ${c.capacity} booked</span></div>`}
       ${state === "removed" && html`<div class="mascot-stage on-notice" ref=${stage} key="notice"></div>`}
       <div class="panel-actions">${action}</div>
+      ${hint}
 
       ${state !== "removed" && html`
         <div class="mascot-stage" ref=${stage}></div>
@@ -1083,7 +1120,7 @@ function CoachDialog({ data, n, onOpen, actions, busy, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./coach-egg.js?v=20261231a").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
+    import("./coach-egg.js?v=20261231b").then((m) => { if (!gone) off = m.coachEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const goals = data.profile.coach_goals;
@@ -1182,7 +1219,7 @@ function StreakDialog({ b, onClose }) {
   const card = useRef(null);
   useEffect(() => {
     let off = null, gone = false;
-    import("./stickman.js?v=20261231a").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
+    import("./stickman.js?v=20261231b").then((m) => { if (!gone) off = m.hangEgg(card.current); }).catch(() => {});
     return () => { gone = true; off?.(); };
   }, []);
   const { current, best, goal, thisWeek, plannedThisWeek, safe } = b.streak;
@@ -1273,7 +1310,7 @@ function BadgesView({ data }) {
     </section>`;
 }
 
-function PlanView({ data, now, onOpen, actions, busy }) {
+function PlanView({ data, now, onOpen, actions, busy, notifyLine }) {
   // Three tiles; each opens a card (a bottom sheet on phones).
   const [open, setOpen] = useState(null); // "coming" | "autobook" | "recent"
   const upcoming = data.requests
@@ -1342,6 +1379,7 @@ function PlanView({ data, now, onOpen, actions, busy }) {
       </span>
     </div>`)}
     ${ck?.due && html`<${CheckinBanner} data=${data} now=${now} actions=${actions} busy=${busy} />`}
+    ${notifyLine}
     <${StreakChip} b=${data.badges} />
     <div class="tile-grid plan-tiles">
       <${Tile} icon="calendar" label="Coming up" onClick=${() => (coming.length ? setOpen("coming") : (location.hash = "#/schedule"))}
@@ -2648,6 +2686,8 @@ function App({ backend }) {
   const [loginDlg, setLoginDlg] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
   const [notifyPrompt, setNotifyPrompt] = useState(false);
+  const [notifyHint, setNotifyHint] = useState(null); // { slot, kind, again }: the small ask inside a class
+  const [, setLineClosed] = useState(0);
   const installer = useInstall();
   const push = usePush(backend);
   const [syncing, setSyncing] = useState(false);
@@ -2762,9 +2802,21 @@ function App({ backend }) {
   useEffect(() => {
     if (!data || notifyPrompt) return;
     if (!shouldPromptNotify(push, data.profile, backend.mode === "demo", Date.now())) return;
-    const t = setTimeout(() => setNotifyPrompt(true), 2500);
+    const t = setTimeout(() => shouldPromptNotify(push, data.profile, backend.mode === "demo", Date.now()) && setNotifyPrompt(true), 2500);
     return () => clearTimeout(t);
   }, [!!data, push.state]);
+
+  useEffect(() => { if (notifyHint && notifyHint.slot !== openSlot) setNotifyHint(null); }, [openSlot]);
+  // Offer notifications inside the open class, instead of the pop-up. Counts as an ask, even if ignored.
+  const offerNotify = (kind, slot) => {
+    if (!NOTIFY_HINTS[kind] || slot == null || slot !== openSlot || !shouldHintNotify(push, backend.mode === "demo", Date.now())) return;
+    const asked = notifyMemo().asked || 0;
+    setNotifyPrompt(false);
+    setNotifyHint({ slot, kind, again: asked > 0 });
+    notifySave({ asked: asked + 1, last: Date.now() });
+  };
+  const turnOnNotify = () => push.state === "needs-install" ? setInstallHelp(true)
+    : run(() => push.enable(), "Notifications are on for this device.");
 
   const run = async (fn, okText, label = "One moment…") => {
     setBusy(true);
@@ -2799,9 +2851,9 @@ function App({ backend }) {
     }
   };
   const actions = {
-    request: (c, jw) => run(() => backend.requestClass(c.slot_id, jw), (r) =>
+    request: (c, jw) => run(() => backend.requestClass(c.slot_id, jw), (r) => (offerNotify(r.status, c.slot_id),
       r.status === "booked" ? `Booked ${c.name}!` : r.status === "waitlisted" ? `You're on the waitlist for ${c.name}.`
-        : r.status === "scheduled" ? `We'll book ${c.name} when it opens.` : r.message || `Status: ${r.status}`,
+        : r.status === "scheduled" ? `We'll book ${c.name} when it opens.` : r.message || `Status: ${r.status}`),
       new Date(c.opens_at) > new Date() ? "Setting up AutoBook…" : c.booked >= c.capacity ? "Joining the waitlist…" : "Booking your spot…"),
     cancel: (c) => {
       const was = data.reqBySlot.get(c.slot_id)?.status, waiting = was === "waitlisted";
@@ -2810,13 +2862,13 @@ function App({ backend }) {
         waiting ? "Leaving the waitlist…" : was === "booked" ? "Giving up your spot…" : "Turning off AutoBook…");
     },
     addRule: (c) => run(() => { memberLimit(c.name, c.weekday, c.local_time); return backend.addRule({ class_name: c.name, weekday: c.weekday, local_time: c.local_time, join_waitlist: true }); },
-      `${c.name} will be booked every ${DAYS[c.weekday]}.`, "Setting up AutoBook…"),
+      () => (offerNotify("scheduled", c.slot_id), `${c.name} will be booked every ${DAYS[c.weekday]}.`), "Setting up AutoBook…"),
     updateRule: (r, patch) => run(() => { if (patch.active && !r.active) memberLimit(r.class_name, r.weekday, r.local_time); return backend.updateRule(r.id, patch); }, patch.active === false ? "Paused." : "Resumed."),
     deleteRule: (r) => run(() => backend.deleteRule(r.id), "Taken off AutoBook.", "Turning off AutoBook…"),
-    addReminder: (c) => run(() => backend.addReminder(c.slot_id), `We'll remind you when booking opens for ${c.name}.`),
+    addReminder: (c) => run(() => backend.addReminder(c.slot_id), () => (offerNotify("reminder", c.slot_id), `We'll remind you when booking opens for ${c.name}.`)),
     cancelReminder: (x, c) => run(() => backend.cancelReminder(x.id), `Reminder for ${c.name} turned off.`),
     addReminderRule: (c) => run(() => backend.addReminderRule({ class_name: c.name, weekday: c.weekday, local_time: c.local_time }),
-      `You'll get a reminder every ${DAYS[c.weekday]} when booking opens for ${c.name}.`),
+      () => (offerNotify("reminder", c.slot_id), `You'll get a reminder every ${DAYS[c.weekday]} when booking opens for ${c.name}.`)),
     deleteReminderRule: (r) => run(() => backend.deleteReminderRule(r.id), "Weekly reminder removed."),
     classHappened: (c) => run(() => backend.classHappened(c.slot_id), `${c.name} is marked as held.`),
     setClassQuota: (c, mode) => run(() => backend.setClassQuota(c.name, c.weekday, c.local_time, mode),
@@ -2908,7 +2960,9 @@ function App({ backend }) {
           : html`<${Icon} name="alert" /> ${linking.message} <button class="btn btn-ghost btn-sm" onClick=${() => setLoginDlg(true)}>Set username</button> <button class="btn btn-ghost btn-sm" onClick=${() => setLinking(null) || reload()}>Retry</button>`}
       </div>`}
       <${FriendJoined} data=${data} />
-      ${page === "plan" ? html`<${PlanView} data=${data} now=${now} onOpen=${setOpenSlot} actions=${actions} busy=${busy} />`
+      ${page === "plan" ? html`<${PlanView} data=${data} now=${now} onOpen=${setOpenSlot} actions=${actions} busy=${busy}
+          notifyLine=${!notifyPrompt && showNotifyLine(push, data.profile, backend.mode === "demo", Date.now()) && html`<${NotifyLine} push=${push} busy=${busy} onTurnOn=${turnOnNotify}
+            onClose=${() => { notifySave({ line: Date.now(), last: Date.now() }); setLineClosed((n) => n + 1); }} />`} />`
         : page === "changes" ? html`<${ChangesView} data=${data} onOpen=${setOpenSlot} />`
         : page === "badges" ? html`<${BadgesView} data=${data} />`
         : page === "insights" && data.profile.is_admin ? html`<${InsightsView} backend=${backend} now=${now} />`
@@ -2918,7 +2972,9 @@ function App({ backend }) {
     </main>
 
     ${openSlot && html`<${ClassPanel} c=${data.classBySlot.get(openSlot)} data=${data} now=${now} busy=${busy}
-        actions=${actions} onClose=${() => setOpenSlot(null)} />`}
+        actions=${actions} onClose=${() => setOpenSlot(null)}
+        hint=${notifyHint?.slot === openSlot && ["off", "needs-install"].includes(push.state) && html`<${NotifyHint} kind=${notifyHint.kind} push=${push} busy=${busy} again=${notifyHint.again}
+          onTurnOn=${turnOnNotify} onClose=${(never) => { if (never) notifySave({ never: true }); setNotifyHint(null); }} />`} />`}
     ${support && html`<${SupportDialog} onClose=${() => setSupport(false)} />`}
     ${feedback && html`<${FeedbackDialog} backend=${backend} signedIn=${true} onClose=${() => setFeedback(false)} />`}
     ${moreApps && html`<${MoreAppsPanel} onClose=${() => setMoreApps(false)} />`}

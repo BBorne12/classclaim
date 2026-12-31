@@ -912,3 +912,14 @@ button.sync.spinning .icon { animation: spin .8s linear infinite; }
   .member-row .trusted-toggle { margin-left: auto; gap: 6px; }
   .member-row .member-remove { padding: 4px 8px; }
 }
+
+/* Gentle asks to turn on notifications: inside a class, and one line on My classes */
+.notify-hint { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; }
+.notify-hint-text { display: flex; align-items: flex-start; gap: 8px; font-weight: 600; line-height: 1.4; }
+.notify-hint-text svg { flex: none; margin-top: 2px; color: var(--accent); }
+.notify-hint-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.notify-never, .notify-on { border: 0; background: none; padding: 8px 4px; font: inherit; cursor: pointer; }
+.notify-never { color: var(--text-2); font-size: .85rem; }
+.notify-on { color: var(--accent); font-weight: 700; }
+.notify-line { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--text-2); font-size: .9rem; }
+.notify-line .icon-btn { margin-left: auto; }
